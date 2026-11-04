@@ -46,9 +46,21 @@ export type ContractItem = {
 };
 
 /** A payment the customer made against one billing line of a contract */
+/** A truck and driver sent out for a contract */
+export type Trip = {
+  id: number;
+  /** "Dispatch", "Send more" or "Return" */
+  kind: "Dispatch" | "Send more" | "Return";
+  tripDate: string;
+  truckId: number;
+  driverId: number;
+  truckRegistration: string;
+  driverName: string;
+};
+
 export type Payment = {
   id: number;
-  /** "1", "2", ... for the months, or "extension" */
+  /** "loading", "1", "2", ... for the months, or "extension" */
   line: string;
   amount: number;
   paidOn: string;
@@ -59,7 +71,21 @@ export type Payment = {
   createdAt: string;
 };
 
+/** A leftover balance that was written off, with the reason. Never deleted: a mistaken one is voided. */
+export type Waiver = {
+  id: number;
+  line: string;
+  amount: number;
+  reason: string;
+  waivedOn: string;
+  voided: boolean;
+  voidReason: string | null;
+};
+
+import type { StoredInvoice } from "@/lib/invoice";
+
 /** One thing the customer is billed for (a month or the extended period) and how much of it is paid */
+
 export type BillingLine = {
   key: string;
   label: string;
@@ -71,6 +97,8 @@ export type BillingLine = {
   paid: number;
   creditIn: number;
   creditOut: number;
+  /** Written off on this line (a waived balance) */
+  waived: number;
   balance: number;
   status: "Unpaid" | "Part paid" | "Paid" | "Overpaid";
 };
@@ -90,6 +118,8 @@ export type Contract = Omit<ContractInput, "materials"> & {
   finalTransportationCost: number | null;
   finalCost: number | null;
   loadingCharges: number | null;
+  /** Whether the loading/unloading charges are part of the bill */
+  loadingBilled: boolean;
   finalBreakdown: BillingPeriod[];
   /** Cost for a day: estimated cost / (months x 30 + days) */
   dailyCost: number;
@@ -98,9 +128,15 @@ export type Contract = Omit<ContractInput, "materials"> & {
   /** What the customer is billed for, line by line, with what has been paid against each */
   billingLines: BillingLine[];
   payments: Payment[];
+  /** Invoices already issued for this contract (one per billing line) */
+  invoices: StoredInvoice[];
+  waivers: Waiver[];
+  trips: Trip[];
   totalBilled: number;
   totalReceived: number;
   totalOutstanding: number;
+  /** Total written off by waivers */
+  totalWaived: number;
   /** Money paid above what is billed so far */
   creditBalance: number;
   /** The day the work really ended (concluded contracts) */
@@ -210,6 +246,8 @@ export default function AddContractDialog({ open, editing, customers, materials:
   const endDate = contractEndDate(startDate, Number(months), Number(days));
 
   // The materials on the form, each with its quantity and cost as typed
+  // once the materials have left the yard the list and quantities are fixed
+  const materialsLocked = !!editing && editing.status !== "Estimated";
   const selected = materialLabels
     .map((label) => materialOptions.find((o) => o.label === label)?.item)
     .filter((m): m is Material => !!m)
@@ -220,7 +258,7 @@ export default function AddContractDialog({ open, editing, customers, materials:
         material,
         quantityText,
         available: availableOf(material),
-        tooMany: quantity > availableOf(material),
+        tooMany: !materialsLocked && quantity > availableOf(material),
       };
     });
   const [transport, setTransport] = useState(editing ? String(editing.transportationCost) : "");
@@ -329,7 +367,7 @@ export default function AddContractDialog({ open, editing, customers, materials:
 
           <h3 className="form-section">Requirements &amp; Time Period</h3>
           <div className="form-grid">
-            <div className="field full">
+            <fieldset className="field full locked-fieldset" disabled={materialsLocked}>
               <span>Materials Required by the Customer</span>
               <MultiSelect
                 required
@@ -339,8 +377,12 @@ export default function AddContractDialog({ open, editing, customers, materials:
                 placeholder="Search and select materials"
                 emptyText={materialList.length === 0 ? "No materials yet — add one in Our Materials" : "No materials found"}
               />
-              <small className="field-hint">Pick each material the customer needs. Its stock appears below, where you enter how many go to this site.</small>
-            </div>
+              <small className="field-hint">
+                {materialsLocked
+                  ? "The materials have left the yard, so they can't be changed here. Use Send more to add units."
+                  : "Pick each material the customer needs. Its stock appears below, where you enter how many go to this site."}
+              </small>
+            </fieldset>
 
             {selected.length > 0 && (
               <div className="field full">
@@ -352,6 +394,7 @@ export default function AddContractDialog({ open, editing, customers, materials:
                         <button
                           type="button"
                           className="material-line-remove"
+                          disabled={materialsLocked}
                           aria-label={`Remove ${material.name}`}
                           onClick={() => setMaterialLabels((labels) => labels.filter((l) => l !== materialOptions.find((o) => o.id === material.id)?.label))}
                         >
@@ -378,6 +421,7 @@ export default function AddContractDialog({ open, editing, customers, materials:
                             step="1"
                             inputMode="numeric"
                             required
+                            disabled={materialsLocked}
                             value={quantityText}
                             onChange={(e) => setQuantities((q) => ({ ...q, [material.id]: e.target.value }))}
                             aria-label={`Quantity of ${material.name} going to this site`}

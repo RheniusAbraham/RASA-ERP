@@ -161,7 +161,7 @@ function TruckUnitDiagram({
   const railHeight = railBottom - RAIL_TOP;
 
   return (
-    <svg viewBox={`0 0 400 ${height}`} className="h-auto w-full max-w-[160px]">
+    <svg viewBox={`0 0 400 ${height}`} className="tyre-diagram-svg">
       {/* chassis rails */}
       <rect x={RAIL_LEFT_X} y={RAIL_TOP} width={RAIL_WIDTH} height={railHeight} fill="url(#chassis-fill)" stroke="#93c5fd" strokeWidth={1} />
       <rect x={RAIL_RIGHT_X} y={RAIL_TOP} width={RAIL_WIDTH} height={railHeight} fill="url(#chassis-fill)" stroke="#93c5fd" strokeWidth={1} />
@@ -376,12 +376,9 @@ export function TyreLayoutDiagram({
   animatingPosition?: string | null;
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      <div
-        className="flex flex-wrap items-center justify-center gap-6 rounded-lg border border-gray-200 p-4"
-        style={{ backgroundColor: "#eef2f6" }}
-      >
-        <svg width={0} height={0} className="absolute">
+    <div className="tyre-diagram">
+      <div className="tyre-diagram-panel">
+        <svg width={0} height={0} style={{ position: "absolute" }} aria-hidden="true">
           <defs>
             <linearGradient id="chassis-fill" x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="#a9cce3" stopOpacity={1} />
@@ -396,7 +393,7 @@ export function TyreLayoutDiagram({
           const unitLabel = getUnitLabel(layout, unit, index);
           const isHead = layout.units.length === 1 || unit.label?.toLowerCase().includes("head") === true;
           return (
-            <div key={index} className="flex flex-col items-center gap-2">
+            <div key={index} className="tyre-diagram-unit">
               <TruckUnitDiagram
                 unit={unit}
                 unitLabel={unitLabel}
@@ -407,12 +404,12 @@ export function TyreLayoutDiagram({
                 selectedPositions={selectedPositions}
                 animatingPosition={animatingPosition}
               />
-              {unit.label && <span className="text-xs font-medium text-gray-500">{unit.label}</span>}
+              {unit.label && <span className="tyre-diagram-label">{unit.label}</span>}
             </div>
           );
         })}
       </div>
-      <p className="text-xs text-gray-500">{layout.description}</p>
+      <p className="tyre-diagram-note">{layout.description}</p>
     </div>
   );
 }

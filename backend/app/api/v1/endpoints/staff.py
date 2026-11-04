@@ -33,13 +33,15 @@ def list_staff(db: DbSession):
 
 @router.post("", response_model=StaffOut, status_code=status.HTTP_201_CREATED)
 def create_staff(payload: StaffCreate, db: DbSession):
-    username = payload.email.lower()
-    ensure_unique(db, Staff.staff_id, payload.staff_id, STAFF_ID_TAKEN)
-    ensure_unique(db, Staff.username, username, EMAIL_TAKEN)
+    username = payload.email.lower() or None
+    if payload.staff_id:
+        ensure_unique(db, Staff.staff_id, payload.staff_id, STAFF_ID_TAKEN)
+    if username:
+        ensure_unique(db, Staff.username, username, EMAIL_TAKEN)
     member = Staff(
         **payload.model_dump(exclude={"password"}),
         username=username,
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(payload.password) if payload.password else None,
     )
     db.add(member)
     db.commit()
@@ -59,9 +61,11 @@ def update_staff(staff_pk: int, payload: StaffUpdate, db: DbSession):
     member = db.get(Staff, staff_pk)
     if member is None:
         raise not_found("Staff member")
-    username = payload.email.lower()
-    ensure_unique(db, Staff.staff_id, payload.staff_id, STAFF_ID_TAKEN, exclude_id=staff_pk)
-    ensure_unique(db, Staff.username, username, EMAIL_TAKEN, exclude_id=staff_pk)
+    username = payload.email.lower() or None
+    if payload.staff_id:
+        ensure_unique(db, Staff.staff_id, payload.staff_id, STAFF_ID_TAKEN, exclude_id=staff_pk)
+    if username:
+        ensure_unique(db, Staff.username, username, EMAIL_TAKEN, exclude_id=staff_pk)
     for field, value in payload.model_dump(exclude={"password"}).items():
         setattr(member, field, value)
     member.username = username

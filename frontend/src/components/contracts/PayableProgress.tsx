@@ -1,23 +1,37 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "motion/react";
-import { CalendarClock, FileText, IndianRupee, Wallet } from "lucide-react";
-import type { BillingLine, Contract } from "./AddContractDialog";
+import { CalendarClock, FileText, HandCoins, IndianRupee, RotateCcw, Wallet } from "lucide-react";
+import type { BillingLine, Contract, Waiver } from "./AddContractDialog";
+import InvoiceDialog from "./InvoiceDialog";
+import WaiveDialog, { type WaiveTarget } from "./WaiveDialog";
 import { daysUntil, formatDate } from "@/lib/dates";
+import type { StoredInvoice } from "@/lib/invoice";
 
 const money = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Invoice and payment buttons. Both come in the next phase: for now they only take their place. */
-function Actions({ onUpdatePayment }: { onUpdatePayment?: () => void }) {
+/** Invoice and payment buttons for one billing line. */
+function Actions({ onUpdatePayment, onInvoice, onWaive, invoice }: { onUpdatePayment?: () => void; onInvoice?: () => void; onWaive?: () => void; invoice?: StoredInvoice }) {
   return (
     <div className="payable-month-actions">
-      <button type="button" className="btn btn-primary">
-        <FileText size={14} strokeWidth={1.75} /> Generate Invoice
+      {invoice && (
+        <p className="breakdown-hint">
+          Invoice {invoice.number} · {formatDate(invoice.invoiceDate)}
+        </p>
+      )}
+      <button type="button" className="btn btn-primary" onClick={onInvoice}>
+        <FileText size={14} strokeWidth={1.75} /> View Invoice
       </button>
       <button type="button" className="btn btn-secondary" onClick={onUpdatePayment}>
         <IndianRupee size={14} strokeWidth={1.75} /> Update Payment
       </button>
+      {onWaive && (
+        <button type="button" className="btn btn-secondary" onClick={onWaive}>
+          <HandCoins size={14} strokeWidth={1.75} /> Waive Balance
+        </button>
+      )}
     </div>
   );
 }
@@ -54,7 +68,8 @@ function LayeredBar({ amount, earned, paid, label }: { amount: number; earned: n
 }
 
 /** The payment status of one billing line, and what is due now. */
-function PaymentStrip({ line }: { line: BillingLine | undefined }) {
+/** `fixed` is for a one-off charge (loading/unloading) that is not built up day by day. */
+function PaymentStrip({ line, fixed = false, waivers = [], onUndo }: { line: BillingLine | undefined; fixed?: boolean; waivers?: Waiver[]; onUndo?: (waiverId: number) => void }) {
   if (!line) return null;
   const settled = round2(line.paid + line.creditIn);
   return (
@@ -63,18 +78,28 @@ function PaymentStrip({ line }: { line: BillingLine | undefined }) {
         <span className="payable-pay-chip">{line.status}</span>
         <span>
           {line.status === "Unpaid"
-            ? `₹${money.format(line.balance)} to pay for the month`
+            ? `₹${money.format(line.balance)} to pay${fixed ? "" : " for the month"}`
             : line.status === "Part paid"
-              ? `₹${money.format(settled)} paid · ₹${money.format(line.balance)} left for the month`
+              ? `₹${money.format(settled)} paid · ₹${money.format(line.balance)} left${fixed ? "" : " for the month"}`
               : line.status === "Overpaid"
                 ? `₹${money.format(settled)} paid · ₹${money.format(line.creditOut)} extra`
                 : `₹${money.format(settled)} paid`}
         </span>
       </div>
+      {waivers.map((w) => (
+        <small key={w.id} className="payable-waived" title={w.reason}>
+          <span>₹{money.format(w.amount)} waived · {w.reason}</span>
+          {onUndo && (
+            <button type="button" className="pay-void" onClick={() => onUndo(w.id)}>
+              <RotateCcw size={12} strokeWidth={2} /> Undo
+            </button>
+          )}
+        </small>
+      ))}
       {line.creditIn > 0 && <small className="payable-pay-note">Includes ₹{money.format(line.creditIn)} credit carried over</small>}
       {line.dueNow > 0 ? (
-        <small className="payable-pay-due" data-state="due">₹{money.format(line.dueNow)} due now for the days worked</small>
-      ) : settled > 0 && line.accrued > 0 && line.balance > 0 ? (
+        <small className="payable-pay-due" data-state="due">₹{money.format(line.dueNow)} due now{fixed ? "" : " for the days worked"}</small>
+      ) : settled > 0 && line.accrued > 0 && line.balance > 0 && !fixed ? (
         <small className="payable-pay-due" data-state="ahead">
           {settled > line.accrued + 0.005 ? "Paid ahead of the days worked" : "Paid up to date for the days worked"}
         </small>
@@ -84,6 +109,17 @@ function PaymentStrip({ line }: { line: BillingLine | undefined }) {
 }
 
 export default function PayableProgress({ contract, onUpdatePayment }: { contract: Contract; onUpdatePayment?: (lineKey: string) => void }) {
+  const [invoiceLine, setInvoiceLine] = useState<string | null>(null);
+  const [waiveTarget, setWaiveTarget] = useState<WaiveTarget | null>(null);
+  // a balance can be written off once its month has fully built up (the one-off loading charge: any time)
+  const waivable = (key: string) => {
+    const l = contract.billingLines.find((x) => x.key === key);
+    return (contract.status === "Deployed" || contract.status === "Concluded") && !!l && l.balance > 0.005 && l.accrued >= l.amount - 0.005;
+  };
+  const onWaive = (key: string) => (waivable(key) ? () => setWaiveTarget({ kind: "waive", line: key }) : undefined);
+  const waivedOn = (key: string) => contract.waivers.filter((w) => w.line === key && !w.voided);
+  const onUndo = contract.status === "Closed" ? undefined : (id: number) => setWaiveTarget({ kind: "void", waiverId: id });
+  const issued = (key: string) => contract.invoices.find((i) => i.lineKey === key);
   const periods = contract.finalBreakdown.length > 0 ? contract.finalBreakdown : contract.breakdown;
   if (periods.length === 0) return null;
 
@@ -208,6 +244,30 @@ export default function PayableProgress({ contract, onUpdatePayment }: { contrac
       </ul>
 
       <ul className="payable-months">
+        {contract.loadingBilled && (contract.loadingCharges ?? 0) > 0 && (
+          <li className="payable-month" data-state="completed">
+            <div className="payable-month-top">
+              <span className="payable-month-title">Loading/Unloading Charges</span>
+              <span className="payable-month-state">Due now</span>
+            </div>
+            <strong>₹{money.format(contract.loadingCharges ?? 0)}</strong>
+            {(() => {
+              const line = contract.billingLines.find((l) => l.key === "loading");
+              const settled = line ? round2(line.paid + line.creditIn) : 0;
+              return (
+                <LayeredBar
+                  amount={contract.loadingCharges ?? 0}
+                  earned={contract.loadingCharges ?? 0}
+                  paid={settled}
+                  label={`Loading/Unloading: ₹${money.format(settled)} paid of ₹${money.format(contract.loadingCharges ?? 0)}`}
+                />
+              );
+            })()}
+            <small>Charged once, on top of the contract cost</small>
+            <PaymentStrip fixed line={contract.billingLines.find((l) => l.key === "loading")} waivers={waivedOn("loading")} onUndo={onUndo} />
+            <Actions onUpdatePayment={() => onUpdatePayment?.("loading")} onInvoice={() => setInvoiceLine("loading")} onWaive={onWaive("loading")} invoice={issued("loading")} />
+          </li>
+        )}
         {months.map((m, i) => (
           <li key={m.label} className="payable-month" data-state={m.state}>
             <div className="payable-month-top">
@@ -237,8 +297,8 @@ export default function PayableProgress({ contract, onUpdatePayment }: { contrac
                   ? `All ${m.days} days · ${formatDate(m.from)} – ${formatDate(m.to)}`
                   : `Earned ₹${money.format(contract.billingLines.find((l) => l.key === String(i + 1))?.accrued ?? m.accrued)} · day ${m.done} of ${m.days}`}
             </small>
-            <PaymentStrip line={contract.billingLines.find((l) => l.key === String(i + 1))} />
-            <Actions onUpdatePayment={() => onUpdatePayment?.(String(i + 1))} />
+            <PaymentStrip line={contract.billingLines.find((l) => l.key === String(i + 1))} waivers={waivedOn(String(i + 1))} onUndo={onUndo} />
+            <Actions onUpdatePayment={() => onUpdatePayment?.(String(i + 1))} onInvoice={() => setInvoiceLine(String(i + 1))} onWaive={onWaive(String(i + 1))} invoice={issued(String(i + 1))} />
           </li>
         ))}
 
@@ -272,11 +332,13 @@ export default function PayableProgress({ contract, onUpdatePayment }: { contrac
                 {contract.extensionChargeUntil ? formatDate(contract.extensionChargeUntil) : "the limit"} are charged until you confirm the work is still running.
               </small>
             )}
-            <PaymentStrip line={contract.billingLines.find((l) => l.key === "extension")} />
-            <Actions onUpdatePayment={() => onUpdatePayment?.("extension")} />
+            <PaymentStrip line={contract.billingLines.find((l) => l.key === "extension")} waivers={waivedOn("extension")} onUndo={onUndo} />
+            <Actions onUpdatePayment={() => onUpdatePayment?.("extension")} onInvoice={() => setInvoiceLine("extension")} onWaive={onWaive("extension")} invoice={issued("extension")} />
           </li>
         )}
       </ul>
+      <WaiveDialog contract={contract} target={waiveTarget} onClose={() => setWaiveTarget(null)} />
+      <InvoiceDialog contract={contract} lineKey={invoiceLine} onClose={() => setInvoiceLine(null)} />
     </section>
   );
 }

@@ -1,6 +1,6 @@
 from datetime import date
 
-from tests.conftest import NOT_A_REAL_FILE, PDF_BYTES, PNG_BYTES
+from tests.conftest import NOT_A_REAL_FILE, PDF_BYTES, PNG_BYTES, next_trips
 
 API = "/api/v1"
 
@@ -156,8 +156,9 @@ def test_customer_and_material_in_use_cannot_be_deleted(client):
     assert client.delete(f"{API}/materials/{sand['id']}").status_code == 204
 
 
-def dispatch_payload(*pairs, final_cost=36000, final_transport=6500, loading=500):
+def dispatch_payload(*pairs, final_cost=36000, final_transport=6500, loading=500, trips=None):
     return {
+        "trips": trips if trips is not None else next_trips(),
         "materials": [{"materialId": m["id"], "quantity": q, "sources": [{"lotId": None, "quantity": q}] if q else []} for m, q in pairs],
         "finalTransportationCost": final_transport,
         "finalCost": final_cost,
@@ -184,9 +185,13 @@ def test_a_contract_is_dispatched_once_with_the_real_quantities(client):
     assert client.post(url, json=dispatch_payload((sand, 35))).status_code == 409
     assert client.post(f"{API}/contracts/999/dispatch", json=dispatch_payload((sand, 1))).status_code == 404
 
-    # editing a dispatched contract keeps it dispatched
-    edited = client.put(f"{API}/contracts/{contract['id']}", json=contract_payload(customer["id"], lines((sand, 41))))
-    assert edited.json()["status"] == "Dispatched"
+    # editing a dispatched contract keeps it dispatched, but its materials are locked: they have left the yard
+    edited = client.put(f"{API}/contracts/{contract['id']}", json=contract_payload(customer["id"], lines((sand, 40)), siteAddress="New site"))
+    assert edited.status_code == 200 and edited.json()["status"] == "Dispatched" and edited.json()["siteAddress"] == "New site"
+    assert client.put(f"{API}/contracts/{contract['id']}", json=contract_payload(customer["id"], lines((sand, 41)))).status_code == 409
+    other = make_material(client, "Spare", owned=10)
+    assert client.put(f"{API}/contracts/{contract['id']}", json=contract_payload(customer["id"], lines((other, 1)))).status_code == 409
+    assert client.get(f"{API}/contracts/{contract['id']}").json()["materials"][0]["name"] == sand["name"]
 
 
 def test_dispatch_validation_and_stock(client):
@@ -362,9 +367,12 @@ def test_material_distribution_shows_who_has_the_stock(client):
     line = body["contracts"][0]
     assert (line["plannedQuantity"], line["dispatchedQuantity"], line["quantity"], line["status"]) == (39, 54, 54, "Dispatched")
 
-    # a deleted contract gives its stock back; an unknown material is a 404
-    client.delete(f"{API}/contracts/{first['id']}")
-    assert client.get(f"{API}/materials/{pipes['id']}/distribution").json()["inUse"] == 20
+    # a dispatched contract can't be deleted (its units are at the site); deleting one that was only planned gives its stock back
+    assert client.delete(f"{API}/contracts/{first['id']}").status_code == 409
+    assert client.get(f"{API}/materials/{pipes['id']}/distribution").json()["inUse"] == 74
+    second = client.get(f"{API}/contracts").json()[1]
+    assert client.delete(f"{API}/contracts/{second['id']}").status_code == 204
+    assert client.get(f"{API}/materials/{pipes['id']}/distribution").json()["inUse"] == 54
     assert client.get(f"{API}/materials/999/distribution").status_code == 404
 
 
@@ -429,6 +437,7 @@ def test_only_a_deployed_contract_can_be_concluded(client):
     assert early.status_code == 409 and "Deploy the contract" in early.json()["detail"]
 
     client.post(f"{API}/contracts/{contract['id']}/deploy", json={"confirmEarlyStart": True})
+    settle(client, f"{API}/contracts/{contract['id']}")
     done = client.post(conclude, json=back(client, f"{API}/contracts/{contract['id']}"))
     assert done.status_code == 200
     body = done.json()
@@ -523,6 +532,7 @@ def test_a_contract_can_be_concluded_on_the_day_the_work_really_ended(client, mo
     assert client.post(f"{url}/conclude", json=back(client, url, workEndedOn="2026-07-16")).status_code == 422
 
     # work ended on the end date itself: nothing is charged for the forgotten days
+    settle(client, url, "2026-06-20")
     done = client.post(f"{url}/conclude", json=back(client, url, workEndedOn="2026-06-20")).json()
     assert done["status"] == "Concluded" and done["workEndedOn"] == "2026-06-20"
     assert done["extendedDays"] == 0 and done["extensionAmount"] == 0 and done["extensionPaused"] is False
@@ -545,11 +555,13 @@ def test_concluding_on_or_before_the_end_date_means_no_extension(client, monkeyp
     monkeypatch.setattr("app.services.deployment.today", lambda: date(2026, 5, 1))
     _, _, on_the_day = dispatched_contract(client)
     monkeypatch.setattr("app.services.deployment.today", lambda: date(2026, 6, 20))  # the end date
+    settle(client, f"{API}/contracts/{on_the_day['id']}")
     assert client.post(f"{API}/contracts/{on_the_day['id']}/conclude", json=back(client, f"{API}/contracts/{on_the_day['id']}")).json()["extendedDays"] == 0
 
     monkeypatch.setattr("app.services.deployment.today", lambda: date(2026, 5, 1))
     _, _, early = dispatched_contract(client)
     monkeypatch.setattr("app.services.deployment.today", lambda: date(2026, 5, 15))
+    settle(client, f"{API}/contracts/{early['id']}")
     done = client.post(f"{API}/contracts/{early['id']}/conclude", json=back(client, f"{API}/contracts/{early['id']}")).json()
     assert done["extendedDays"] == 0 and done["extensionAmount"] == 0
 
@@ -567,6 +579,16 @@ def pay(client, url, line, amount, proofs=1, paid_on="2026-05-01", **extra):
     return client.post(f"{url}/payments", data=data, files=files or None)
 
 
+def settle(client, url, day=None):
+    """Pays whatever the contract would owe if the work ended on `day` (default today), so it can be concluded."""
+    preview = client.get(f"{url}/conclusion-preview", params={"workEndedOn": day} if day else None)
+    assert preview.status_code == 200, preview.text
+    start = client.get(url).json()["startDate"]
+    for line in preview.json()["billingLines"]:
+        if line["balance"] > 0:
+            assert pay(client, url, line["key"], line["balance"], paid_on=start).status_code == 201
+
+
 def lines_of(contract):
     return {l["key"]: l for l in contract["billingLines"]}
 
@@ -574,8 +596,8 @@ def lines_of(contract):
 def test_a_part_payment_leaves_the_balance_on_that_month(client, monkeypatch):
     _, _, url = deployed_on_its_start(client, monkeypatch)  # 36,000 final: May 22,320 and June 14,400
     start = client.get(url).json()
-    assert [(l["key"], l["amount"], l["status"]) for l in start["billingLines"]] == [("1", 22320, "Unpaid"), ("2", 14400, "Unpaid")]
-    assert (start["totalBilled"], start["totalReceived"], start["totalOutstanding"]) == (36720, 0, 36720)
+    assert [(l["key"], l["amount"], l["status"]) for l in start["billingLines"]] == [("loading", 500, "Unpaid"), ("1", 22320, "Unpaid"), ("2", 14400, "Unpaid")]
+    assert (start["totalBilled"], start["totalReceived"], start["totalOutstanding"]) == (37220, 0, 37220)  # includes the 500 loading charge
 
     part = pay(client, url, "1", 12000.5, method="UPI")
     assert part.status_code == 201, part.text
@@ -697,6 +719,7 @@ def test_concluding_records_what_came_back_of_every_material(client, monkeypatch
     url = f"{API}/contracts/{contract['id']}"
     client.post(f"{url}/dispatch", json=dispatch_payload((sand, 50), (bricks, 20)))
     client.post(f"{url}/deploy", json={"confirmEarlyStart": True})
+    settle(client, url)
     conclude = f"{url}/conclude"
 
     def body(sand_back, bricks_back, sand_to="Back to Yard", bricks_to="Moved to Another Site"):
@@ -734,6 +757,7 @@ def test_a_material_that_did_not_come_back_has_no_destination(client, monkeypatc
     url = f"{API}/contracts/{contract['id']}"
     client.post(f"{url}/dispatch", json=dispatch_payload((sand, 10)))
     client.post(f"{url}/deploy", json={"confirmEarlyStart": True})
+    settle(client, url)
     done = client.post(f"{url}/conclude", json={"materials": [{"materialId": sand["id"], "intact": 0, "damaged": 0}]})
     assert done.status_code == 200, done.text  # nothing came back: no destination needed
     line = done.json()["materials"][0]

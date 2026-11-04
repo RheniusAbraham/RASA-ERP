@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Any
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -98,14 +99,35 @@ class SendMoreItemIn(CamelModel):
     sources: list[SourceIn] = Field(min_length=1)
 
 
+class TripIn(CamelModel):
+    """A truck and the driver who takes it."""
+
+    truck_id: int
+    driver_id: int
+
+
+class TripOut(CamelModel):
+    id: int
+    kind: str
+    trip_date: date
+    truck_id: int
+    driver_id: int
+    truck_registration: str
+    driver_name: str
+
+
 class SendMoreIn(CamelModel):
     """More units of materials already on a running contract."""
 
     materials: list[SendMoreItemIn] = Field(min_length=1)
+    #: The trucks and drivers taking them (at least one)
+    trips: list[TripIn] = Field(min_length=1)
 
 
 class DispatchIn(CamelModel):
     materials: list[DispatchItemIn] = Field(min_length=1)
+    #: The trucks and drivers taking the materials (at least one)
+    trips: list[TripIn] = Field(min_length=1)
     final_transportation_cost: float = Field(ge=0)
     final_cost: float = Field(ge=0)
     loading_charges: float = Field(ge=0)
@@ -138,6 +160,8 @@ class ConcludeIn(CamelModel):
     work_ended_on: date | None = None
     #: What came back, for every material on the contract (0 and 0 when nothing did). It can't be more than was dispatched.
     materials: list[RetrievedItemIn] = Field(min_length=1)
+    #: The trucks and drivers that brought the materials back (optional)
+    return_trips: list[TripIn] = []
 
 
 class AdjustEndIn(CamelModel):
@@ -171,6 +195,42 @@ class PaymentOut(CamelModel):
     created_at: datetime
 
 
+class WaiveIn(CamelModel):
+    line: str
+    reason: text(min_length=1, max_length=500)
+
+
+class WaiverOut(CamelModel):
+    id: int
+    line: str
+    amount: float
+    reason: str
+    waived_on: date
+    voided: bool = False
+    void_reason: str | None = None
+
+
+class InvoiceIn(CamelModel):
+    """What the invoice shows, as the page built it: customer, contract, period, lines and totals."""
+
+    snapshot: dict[str, Any]
+
+    @model_validator(mode="after")
+    def _check(self):
+        missing = [k for k in ("customer", "contractNo", "lines", "subtotal", "total") if k not in self.snapshot]
+        if missing or not isinstance(self.snapshot["lines"], list) or not self.snapshot["lines"]:
+            raise ValueError("The invoice needs its customer, contract, lines and totals.")
+        return self
+
+
+class InvoiceOut(CamelModel):
+    id: int
+    line_key: str
+    number: str
+    invoice_date: date
+    snapshot: dict[str, Any]
+
+
 class BillingLineOut(CamelModel):
     """One thing the customer is billed for (a month, or the extended period) and how much of it is paid."""
 
@@ -186,6 +246,8 @@ class BillingLineOut(CamelModel):
     credit_in: float = 0
     #: Overpayment on this line carried to the next one
     credit_out: float = 0
+    #: Written off on this line (a waived balance)
+    waived: float = 0
     balance: float
     #: "Unpaid", "Part paid", "Paid" or "Overpaid"
     status: str
@@ -217,6 +279,8 @@ class ContractOut(CamelModel):
     final_transportation_cost: float | None = None
     final_cost: float | None = None
     loading_charges: float | None = None
+    #: Whether the loading/unloading charges are part of the bill
+    loading_billed: bool = False
     #: Cost for a day: estimated cost / (months x 30 + days)
     daily_cost: float
     #: The same for the updated final cost (null until dispatched)
@@ -228,9 +292,14 @@ class ContractOut(CamelModel):
     #: What the customer is billed for, line by line, with the payments recorded against each
     billing_lines: list[BillingLineOut] = []
     payments: list[PaymentOut] = []
+    waivers: list[WaiverOut] = []
+    invoices: list[InvoiceOut] = []
+    trips: list[TripOut] = []
     total_billed: float = 0
     total_received: float = 0
     total_outstanding: float = 0
+    #: Total written off by waivers that count
+    total_waived: float = 0
     #: Money paid above what is billed so far (carried to the next line, or left over)
     credit_balance: float = 0
     #: The day the work really ended (concluded contracts only)

@@ -6,10 +6,12 @@ import type { Contract } from "./AddContractDialog";
 import SourcePicker, { sourceProblem, sourceTotal, toSources, type SourceChoice, type SourceValues } from "./SourcePicker";
 import { api } from "@/lib/api";
 import type { Distribution, StockLot } from "@/lib/stock";
+import TripPicker, { emptyTrip, useTrips, type TripChoice, type TripRow } from "./TripPicker";
 import { computeBreakdown } from "@/lib/contract-billing";
 import { formatDate } from "@/lib/dates";
 
 export type DispatchInput = {
+  trips: TripChoice[];
   materials: { materialId: number; quantity: number; sources: SourceChoice[] }[];
   finalTransportationCost: number;
   finalCost: number;
@@ -41,6 +43,8 @@ export default function DispatchDialog({ open, contract, availableOf, onClose, o
   // the lots of free units waiting at other sites, for each material, and what the user chose to take from where
   const [lots, setLots] = useState<Record<number, StockLot[]> | null>(null);
   const [sources, setSources] = useState<Record<number, SourceValues>>({});
+  const [tripRows, setTripRows] = useState<TripRow[]>([emptyTrip()]);
+  const trips = useTrips(contract.id, tripRows);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -101,11 +105,12 @@ export default function DispatchDialog({ open, contract, availableOf, onClose, o
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (lines.some((l) => l.invalid || l.tooMany) || !sourcesOk) return;
+    if (lines.some((l) => l.invalid || l.tooMany) || !sourcesOk || !trips.valid) return;
     setSubmitting(true);
     setError("");
     try {
       await onSubmit({
+        trips: trips.choices,
         materials: lines.map((l) => ({ materialId: l.m.materialId, quantity: l.quantity, sources: l.quantity > 0 ? toSources(l.values) : [] })),
         finalTransportationCost: Number(finalTransport),
         finalCost: Number(finalText),
@@ -198,6 +203,9 @@ export default function DispatchDialog({ open, contract, availableOf, onClose, o
               </li>
             ))}
           </ul>
+
+          <h3 className="form-section">Vehicles &amp; Drivers</h3>
+          <TripPicker contractId={contract.id} rows={tripRows} onChange={setTripRows} showHire />
 
           <h3 className="form-section">Cost</h3>
           <div className="form-grid">
@@ -292,7 +300,7 @@ export default function DispatchDialog({ open, contract, availableOf, onClose, o
           <h3 className="form-section">Charges</h3>
           <div className="form-grid">
             <label className="field full">
-              <span>Loading/Unloading Charges</span>
+              <span>Loading/Unloading Charges (billed to the customer)</span>
               <div className="input-prefix">
                 <span aria-hidden>₹</span>
                 <input
@@ -315,7 +323,7 @@ export default function DispatchDialog({ open, contract, availableOf, onClose, o
           <span className="dialog-hint">The contract is marked as dispatched when you confirm.</span>
           <div className="dialog-footer-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={submitting || !sourcesOk} title={!sourcesOk ? "Say where every material is taken from" : undefined}>{submitting ? "Saving…" : "Confirm Dispatch"}</button>
+            <button type="submit" className="btn btn-primary" disabled={submitting || !sourcesOk || !trips.valid} title={!sourcesOk ? "Say where every material is taken from" : !trips.valid ? "Choose a free truck and driver" : undefined}>{submitting ? "Saving…" : "Confirm Dispatch"}</button>
           </div>
         </div>
       </form>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Plus, Truck as TruckIcon, Factory, CircleDot, Fuel, Gauge, Hash, ExternalLink, X } from "lucide-react";
+import { Plus, Truck as TruckIcon, Factory, CircleDot, Fuel, Gauge, Hash, Eye, X } from "lucide-react";
 import AddTruckDialog, { type Truck } from "./AddTruckDialog";
 import CardActions from "@/components/ui/CardActions";
 import ConfirmDelete from "@/components/ui/ConfirmDelete";
@@ -21,7 +21,8 @@ const spring = { type: "spring", stiffness: 260, damping: 30 } as const;
 const cardRadius = { borderRadius: 24 };
 const money = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 
-function validityStatus(iso: string) {
+function validityStatus(iso: string | undefined) {
+  if (!iso) return null;
   const days = daysUntil(iso);
   if (days < 0) return { label: "Expired", tone: "expired" };
   if (days === 0) return { label: "Expires today", tone: "soon" };
@@ -220,22 +221,23 @@ export default function FleetView() {
 
                     <h4 className="form-section">Documents</h4>
                     <ul className="doc-list">
-                      {DOCUMENTS.map((cfg) => {
+                      {DOCUMENTS.filter((cfg) => truck.documents[cfg.key]).length === 0 && <li className="breakdown-hint">No documents added yet.</li>}
+                      {DOCUMENTS.filter((cfg) => truck.documents[cfg.key]).map((cfg) => {
                         const d = truck.documents[cfg.key];
                         const status = validityStatus(d.validity);
+                        const details = [d.number, d.validity ? `Valid till ${formatDate(d.validity)}` : null, d.expense != null ? `₹${money.format(d.expense)}` : null].filter(Boolean).join(" · ");
                         return (
                           <li key={cfg.key} className="doc-row">
                             <div className="doc-row-main">
                               <span className="doc-row-title">{cfg.title}</span>
                               <span className="doc-row-meta">
-                                {d.number ? `${d.number} · ` : ""}
-                                Valid till {formatDate(d.validity)} · ₹{money.format(d.expense)}
+                                {details || "Details not added"}
                               </span>
                             </div>
-                            <span className={`status-chip ${status.tone}`}>{status.label}</span>
+                            {status && <span className={`status-chip ${status.tone}`}>{status.label}</span>}
                             {d.file && (
-                              <button type="button" className="doc-view" onClick={() => openFile(d.file!.url)}>
-                                View <ExternalLink size={13} strokeWidth={1.75} />
+                              <button type="button" className="doc-view" onClick={() => openFile(d.file!.url, d.file!.filename)}>
+                                View <Eye size={13} strokeWidth={1.75} />
                               </button>
                             )}
                           </li>

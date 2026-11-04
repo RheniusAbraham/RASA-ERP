@@ -36,7 +36,7 @@ class TruckDocument(TimestampMixin, Base):
     truck_id: Mapped[int] = mapped_column(ForeignKey("trucks.id", ondelete="CASCADE"), index=True)
     doc_type: Mapped[str] = mapped_column(String(30))
     number: Mapped[str | None] = mapped_column(String(100), default=None)
-    validity: Mapped[date] = mapped_column(Date)
-    expense: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False))
+    validity: Mapped[date | None] = mapped_column(Date, default=None)
+    expense: Mapped[float | None] = mapped_column(Numeric(12, 2, asdecimal=False), default=None)
 
     truck: Mapped[Truck] = relationship(back_populates="documents")

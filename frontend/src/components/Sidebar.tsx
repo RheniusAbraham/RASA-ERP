@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import ThemeToggle from "@/components/ThemeToggle";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -12,8 +13,6 @@ import {
   Archive,
   Boxes,
   Truck,
-  Sun,
-  Moon,
   ChevronsRight,
   ChevronsLeft,
 } from "lucide-react";
@@ -88,10 +87,7 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div className="theme-toggle">
-        <button className="theme-btn active" aria-label="Light mode" title="Light mode"><Sun size={14} strokeWidth={1.75} /></button>
-        <button className="theme-btn" aria-label="Dark mode" title="Dark mode"><Moon size={14} strokeWidth={1.75} /></button>
-      </div>
+      <ThemeToggle />
     </aside>
   );
 }

@@ -183,6 +183,26 @@ function DispatchSheet({ contract, onSendMore }: { contract: Contract; onSendMor
         ))}
       </ul>
 
+      <h4 className="form-section">Vehicles &amp; Drivers</h4>
+      {contract.trips.length === 0 ? (
+        <p className="breakdown-hint">Not recorded: this contract was dispatched before trucks and drivers were tracked.</p>
+      ) : (
+        <ul className="doc-list">
+          {contract.trips.map((t) => (
+            <li key={t.id} className="doc-row">
+              <div className="doc-row-main">
+                <span className="doc-row-title">{t.truckRegistration}</span>
+                <span className="doc-row-meta">Driver: {t.driverName}</span>
+              </div>
+              <span className="line-amounts">
+                <span className="breakdown-amount">{t.kind}</span>
+                <span className="doc-row-meta">{dayOf(t.tripDate) ?? t.tripDate}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {(contract.status === "Dispatched" || contract.status === "Deployed") && (
         <button type="button" className="btn btn-secondary send-more-btn" onClick={onSendMore}>
           <Send size={14} strokeWidth={1.75} /> Send More Materials
@@ -199,7 +219,7 @@ function DispatchSheet({ contract, onSendMore }: { contract: Contract; onSendMor
       <dl className="customer-expanded-details">
         <div className="customer-field">
           <Truck size={15} strokeWidth={1.75} className="customer-field-icon" />
-          <div><dt>Loading/Unloading Charges</dt><dd>{rupees(contract.loadingCharges ?? 0)}</dd></div>
+          <div><dt>Loading/Unloading Charges{contract.loadingBilled ? "" : " (not billed)"}</dt><dd>{rupees(contract.loadingCharges ?? 0)}</dd></div>
         </div>
         <div className="customer-field">
           <Send size={15} strokeWidth={1.75} className="customer-field-icon" />

@@ -6,18 +6,17 @@ import Combobox from "@/components/ui/Combobox";
 import DatePicker from "@/components/ui/DatePicker";
 import FileField from "@/components/ui/FileField";
 import type { FileInfo } from "@/lib/api";
-import { DEPARTMENTS, SOFTWARE_DESIGNATIONS } from "@/lib/staff-options";
+import { DEPARTMENTS } from "@/lib/staff-options";
 
 export type StaffInput = {
   name: string;
-  staffId: string;
+  staffId?: string | null;
   department: string;
   designation: string;
-  dateOfBirth: string;
-  dateOfJoining: string;
+  dateOfBirth?: string | null;
+  dateOfJoining?: string | null;
   email: string;
   contactNumber: string;
-  softwareDesignation: string;
   password: string;
   address: string;
   aadharNumber: string;
@@ -26,7 +25,7 @@ export type StaffInput = {
 /** The files uploaded after the staff member is created */
 export type StaffFiles = {
   photo: File | null;
-  /** Required when adding; when editing, null keeps the stored file */
+  /** When editing, null keeps the stored file */
   aadharCard: File | null;
 };
 
@@ -65,7 +64,6 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
   const [photo, setPhoto] = useState<File | null>(null);
   const [aadharCard, setAadharCard] = useState<File | null>(null);
   const [department, setDepartment] = useState(editing?.department ?? "");
-  const [softwareDesignation, setSoftwareDesignation] = useState(editing?.softwareDesignation ?? "");
   const [email, setEmail] = useState(editing?.email ?? "");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +78,6 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!editing && !aadharCard) return;
     const data = new FormData(e.currentTarget);
     const get = (k: string) => String(data.get(k) ?? "").trim();
     setSubmitting(true);
@@ -89,14 +86,13 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
       await onSubmit(
         {
           name: get("name"),
-          staffId: get("staffId"),
+          staffId: get("staffId") || undefined,
           department,
           designation: get("designation"),
-          dateOfBirth: get("dateOfBirth"),
-          dateOfJoining: get("dateOfJoining"),
+          dateOfBirth: get("dateOfBirth") || undefined,
+          dateOfJoining: get("dateOfJoining") || undefined,
           email: get("email"),
           contactNumber: get("contactNumber"),
-          softwareDesignation,
           password: String(data.get("password") ?? ""),
           address: get("address"),
           aadharNumber: get("aadharNumber"),
@@ -108,7 +104,6 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
       setPhoto(null);
       setAadharCard(null);
       setDepartment("");
-      setSoftwareDesignation("");
       setEmail("");
       setShowPassword(false);
     } catch (err) {
@@ -143,33 +138,32 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
               <FileField kind="image" file={photo} onChange={setPhoto} maxMB={25} existing={editing?.files.photo} />
             </div>
             <label className="field">
-              <Label required>Staff&apos;s Name</Label>
-              <input name="name" defaultValue={editing?.name} type="text" placeholder="e.g. Anita Menon" required autoComplete="off" />
+              <Label>Staff&apos;s Name</Label>
+              <input name="name" defaultValue={editing?.name} type="text" placeholder="e.g. Anita Menon" autoComplete="off" />
             </label>
             <label className="field">
-              <Label required>Staff ID</Label>
-              <input name="staffId" defaultValue={editing?.staffId} type="text" placeholder="e.g. STF-1003" required autoComplete="off" />
+              <Label>Staff ID</Label>
+              <input name="staffId" defaultValue={editing?.staffId ?? undefined} type="text" placeholder="e.g. STF-1003" autoComplete="off" />
             </label>
             <div className="field">
-              <Label required>Date of Birth</Label>
-              <DatePicker defaultValue={editing?.dateOfBirth} name="dateOfBirth" max={today()} required />
+              <Label>Date of Birth</Label>
+              <DatePicker defaultValue={editing?.dateOfBirth ?? undefined} name="dateOfBirth" max={today()} />
             </div>
             <label className="field">
-              <Label required>Contact Number</Label>
-              <input name="contactNumber" defaultValue={editing?.contactNumber} type="tel" placeholder="+91 90000 00000" required autoComplete="off" />
+              <Label>Contact Number</Label>
+              <input name="contactNumber" defaultValue={editing?.contactNumber} type="tel" placeholder="+91 90000 00000" autoComplete="off" />
             </label>
             <label className="field full">
-              <Label required>Address</Label>
-              <textarea name="address" defaultValue={editing?.address} rows={3} required />
+              <Label>Address</Label>
+              <textarea name="address" defaultValue={editing?.address} rows={3} />
             </label>
           </div>
 
           <h3 className="form-section">Employment</h3>
           <div className="form-grid">
             <div className="field">
-              <Label required>Department</Label>
+              <Label>Department</Label>
               <Combobox
-                required
                 allowCustom
                 value={department}
                 onChange={setDepartment}
@@ -178,39 +172,24 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
               />
             </div>
             <label className="field">
-              <Label required>Designation</Label>
-              <input name="designation" defaultValue={editing?.designation} type="text" placeholder="e.g. Operations Manager" required autoComplete="off" />
+              <Label>Designation</Label>
+              <input name="designation" defaultValue={editing?.designation} type="text" placeholder="e.g. Operations Manager" autoComplete="off" />
             </label>
             <div className="field">
-              <Label required>Date of Joining</Label>
-              <DatePicker defaultValue={editing?.dateOfJoining} name="dateOfJoining" required />
+              <Label>Date of Joining</Label>
+              <DatePicker defaultValue={editing?.dateOfJoining ?? undefined} name="dateOfJoining" />
             </div>
             <label className="field">
-              <Label required>Email</Label>
+              <Label>Email</Label>
               <input
                 name="email"
                 type="email"
                 placeholder="name@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                required
                 autoComplete="off"
               />
             </label>
-          </div>
-
-          <h3 className="form-section">Software Access</h3>
-          <div className="form-grid">
-            <div className="field full">
-              <Label required>Software Designation</Label>
-              <Combobox
-                required
-                value={softwareDesignation}
-                onChange={setSoftwareDesignation}
-                options={SOFTWARE_DESIGNATIONS}
-                placeholder="Select a software designation"
-              />
-            </div>
           </div>
 
           <section className="doc-group">
@@ -221,14 +200,13 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
                 <input type="text" value={email} placeholder="Auto-filled from email" readOnly tabIndex={-1} />
               </label>
               <label className="field">
-                <Label required={!editing}>Password</Label>
+                <Label>Password</Label>
                 <div className="password-field">
                   <input
                     name="password"
                     type={showPassword ? "text" : "password"}
                     placeholder={editing ? "Leave blank to keep the current one" : "Set a login password"}
                     minLength={8}
-                    required={!editing}
                     autoComplete="new-password"
                   />
                   <button
@@ -260,8 +238,8 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
               />
             </label>
             <div className="field">
-              <Label required>Aadhar Card (PDF) (Max 25MB)</Label>
-              <FileField kind="pdf" file={aadharCard} onChange={setAadharCard} maxMB={25} required={!editing?.files.aadharCard} existing={editing?.files.aadharCard} />
+              <Label>Aadhar Card (PDF) (Max 25MB)</Label>
+              <FileField kind="pdf" file={aadharCard} onChange={setAadharCard} maxMB={25} existing={editing?.files.aadharCard} />
             </div>
           </div>
         </div>
@@ -269,7 +247,7 @@ export default function AddStaffDialog({ open, editing, onClose, onSubmit }: Pro
         {error && <p className="form-error" role="alert">{error}</p>}
 
         <div className="dialog-footer">
-          <span className="dialog-hint">Fields marked * are required.</span>
+          <span className="dialog-hint">Every field is optional for now.</span>
           <div className="dialog-footer-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? "Saving…" : editing ? "Save changes" : "Add Staff"}</button>

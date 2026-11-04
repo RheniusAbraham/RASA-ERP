@@ -166,7 +166,7 @@ export default function ManageContractsView({ closed = false }: { closed?: boole
                     </div>
                   </dl>
                 </motion.button>
-              <CardActions label={`the contract with ${c.customerName}`} onEdit={() => openEdit(c)} onDelete={() => setDeleting(c)} />
+              <CardActions label={`the contract with ${c.customerName}`} onEdit={() => openEdit(c)} onDelete={c.status === "Estimated" ? () => setDeleting(c) : undefined} />
               </li>
             ))}
           </ul>
@@ -293,9 +293,11 @@ export default function ManageContractsView({ closed = false }: { closed?: boole
                       <button type="button" className="header-icon" aria-label={`Edit ${`the contract with ${contract.customerName}`}`} title="Edit" onClick={() => { setSelected(null); openEdit(contract); }}>
                         <Pencil size={15} strokeWidth={1.75} />
                       </button>
-                      <button type="button" className="header-icon danger" aria-label={`Delete ${`the contract with ${contract.customerName}`}`} title="Delete" onClick={() => { setSelected(null); setDeleting(contract); }}>
-                        <Trash2 size={15} strokeWidth={1.75} />
-                      </button>
+                      {contract.status === "Estimated" && (
+                        <button type="button" className="header-icon danger" aria-label={`Delete ${`the contract with ${contract.customerName}`}`} title="Delete" onClick={() => { setSelected(null); setDeleting(contract); }}>
+                          <Trash2 size={15} strokeWidth={1.75} />
+                        </button>
+                      )}
                     </div>
                     <motion.button
                       type="button"
@@ -378,6 +380,11 @@ export default function ManageContractsView({ closed = false }: { closed?: boole
                         ) : contract.status === "Concluded" ? (
                           <>
                             {closeError && <p className="file-error" role="alert">{closeError}</p>}
+                            {contract.creditBalance > 0.01 && (
+                              <p className="file-error" role="note">
+                                Overpaid by ₹{contract.creditBalance.toLocaleString("en-IN", { maximumFractionDigits: 2 })}. Check for a payment entered twice (open Update Payment and void it) before closing: a closed contract can&apos;t be changed.
+                              </p>
+                            )}
                             <SlideToConfirm
                               label={contract.totalOutstanding > 0.01 ? `Settle ₹${contract.totalOutstanding.toLocaleString("en-IN", { maximumFractionDigits: 2 })} to close` : "Slide to Close Contract"}
                               hint={contract.totalOutstanding > 0.01 ? "Record the customer's payments first" : "The contract is closed and kept as a record"}

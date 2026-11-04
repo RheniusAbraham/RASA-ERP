@@ -7,6 +7,7 @@ import type { BillingLine, Contract, Payment } from "./AddContractDialog";
 import Combobox from "@/components/ui/Combobox";
 import DatePicker from "@/components/ui/DatePicker";
 import { fileHref } from "@/lib/api";
+import { openFile } from "@/lib/files";
 import { formatDate, todayISO } from "@/lib/dates";
 
 export const PAYMENT_METHODS = ["Cash", "UPI", "Bank Transfer", "Cheque", "Other"];
@@ -110,10 +111,10 @@ function History({ payments, onVoid }: { payments: Payment[]; onVoid: Props["onV
             </div>
             <div className="pay-history-proofs">
               {p.proofs.map((proof) => (
-                <a key={proof.kind} href={fileHref(proof.url)} target="_blank" rel="noreferrer" title="Open the proof">
+                <button key={proof.kind} type="button" className="pay-proof" onClick={() => openFile(proof.url, proof.filename)} title="Open the proof">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={fileHref(proof.url)} alt={`Proof of the ${rupees(p.amount)} payment`} />
-                </a>
+                </button>
               ))}
               {!p.voided && voiding !== p.id && (
                 <button type="button" className="pay-void" onClick={() => setVoiding(p.id)}>

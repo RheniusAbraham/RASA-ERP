@@ -4,7 +4,8 @@ type Props = {
   /** Names the thing for screen readers and tooltips, e.g. "Ravi Kumar" */
   label: string;
   onEdit: () => void;
-  onDelete: () => void;
+  /** Left out when the thing can no longer be deleted */
+  onDelete?: () => void;
 };
 
 /**
@@ -18,9 +19,11 @@ export default function CardActions({ label, onEdit, onDelete }: Props) {
       <button type="button" className="card-action" aria-label={`Edit ${label}`} title="Edit" onClick={onEdit}>
         <Pencil size={14} strokeWidth={1.75} />
       </button>
-      <button type="button" className="card-action danger" aria-label={`Delete ${label}`} title="Delete" onClick={onDelete}>
-        <Trash2 size={14} strokeWidth={1.75} />
-      </button>
+      {onDelete && (
+        <button type="button" className="card-action danger" aria-label={`Delete ${label}`} title="Delete" onClick={onDelete}>
+          <Trash2 size={14} strokeWidth={1.75} />
+        </button>
+      )}
     </div>
   );
 }

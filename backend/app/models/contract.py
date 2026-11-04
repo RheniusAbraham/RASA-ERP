@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
@@ -85,9 +85,14 @@ class Contract(TimestampMixin, Base):
     final_transportation_cost: Mapped[float | None] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=True)
     final_cost: Mapped[float | None] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=True)
     loading_charges: Mapped[float | None] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=True)
+    # True when the loading/unloading charges are billed to the customer (set at dispatch; older contracts keep them as a note)
+    loading_billed: Mapped[bool] = mapped_column(default=False, server_default="0")
 
     customer: Mapped[Customer] = relationship()
     payments: Mapped[list["Payment"]] = relationship(order_by="Payment.id")
+    waivers: Mapped[list["Waiver"]] = relationship(cascade="all, delete-orphan", order_by="Waiver.id")
+    invoices: Mapped[list["Invoice"]] = relationship(cascade="all, delete-orphan", order_by="Invoice.id")
+    trips: Mapped[list["ContractTrip"]] = relationship(cascade="all, delete-orphan", order_by="ContractTrip.id")
     items: Mapped[list[ContractMaterial]] = relationship(
         cascade="all, delete-orphan", order_by=ContractMaterial.material_id
     )
@@ -122,3 +127,59 @@ class Payment(TimestampMixin, Base):
     method: Mapped[str | None] = mapped_column(String(20), nullable=True)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Waiver(TimestampMixin, Base):
+    """A leftover balance on one billing line that was written off, with the reason. Like a payment it is never
+    deleted: a mistaken one is voided with a reason, so there is always a record.
+    """
+
+    __tablename__ = "waivers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("contracts.id", ondelete="CASCADE"), index=True)
+    #: The billing line key: "loading", "1", "2", ... or "extension"
+    line: Mapped[str] = mapped_column(String(20))
+    amount: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False))
+    reason: Mapped[str] = mapped_column(Text)
+    waived_on: Mapped[date] = mapped_column(Date)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ContractTrip(TimestampMixin, Base):
+    """One truck and driver sent out for a contract: with the first dispatch, with more materials, or to bring them back.
+
+    The registration number and the driver's name are copied here, so the record stays readable if either is edited
+    later. A truck or driver with trips can't be deleted (RESTRICT); deleting the contract removes its trips.
+    """
+
+    __tablename__ = "contract_trips"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("contracts.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # "Dispatch", "Send more" or "Return"
+    trip_date: Mapped[date] = mapped_column(Date, index=True)
+    truck_id: Mapped[int] = mapped_column(ForeignKey("trucks.id", ondelete="RESTRICT"), index=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id", ondelete="RESTRICT"), index=True)
+    truck_registration: Mapped[str] = mapped_column(String(30))
+    driver_name: Mapped[str] = mapped_column(String(200))
+
+
+class Invoice(TimestampMixin, Base):
+    """The invoice for one billing line of a contract. It is created the first time it is viewed and keeps its number
+    and date from then on. `snapshot` holds what it showed (customer, lines, totals); what has been paid is always read
+    from the contract, so the invoice never goes out of date on payments.
+    """
+
+    __tablename__ = "invoices"
+    __table_args__ = (UniqueConstraint("contract_id", "line_key", name="uq_invoice_contract_line"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contract_id: Mapped[int] = mapped_column(ForeignKey("contracts.id", ondelete="CASCADE"), index=True)
+    #: "loading", "1", "2", ... or "extension" (a billing line key)
+    line_key: Mapped[str] = mapped_column(String(20))
+    #: e.g. "RC/2026-27/0001": numbered in order within the financial year (April to March)
+    number: Mapped[str] = mapped_column(String(30), unique=True)
+    invoice_date: Mapped[date] = mapped_column(Date)
+    snapshot: Mapped[dict] = mapped_column(JSON)

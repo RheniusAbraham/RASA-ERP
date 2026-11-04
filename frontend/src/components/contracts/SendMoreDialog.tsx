@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Send, X } from "lucide-react";
 import type { Contract } from "./AddContractDialog";
 import SourcePicker, { sourceProblem, sourceTotal, toSources, type SourceChoice, type SourceValues } from "./SourcePicker";
+import TripPicker, { emptyTrip, useTrips, type TripChoice, type TripRow } from "./TripPicker";
 import { api } from "@/lib/api";
 import type { Distribution, StockLot } from "@/lib/stock";
 
 export type SendMoreInput = {
+  trips: TripChoice[];
   materials: { materialId: number; sources: SourceChoice[] }[];
 };
 
@@ -29,6 +31,8 @@ export default function SendMoreDialog({ open, contract, yardOf, onClose, onSubm
   const [lots, setLots] = useState<Record<number, StockLot[]> | null>(null);
   const [values, setValues] = useState<Record<number, SourceValues>>({});
   const [busy, setBusy] = useState(false);
+  const [tripRows, setTripRows] = useState<TripRow[]>([emptyTrip()]);
+  const trips = useTrips(contract.id, tripRows);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -55,7 +59,7 @@ export default function SendMoreDialog({ open, contract, yardOf, onClose, onSubm
     return { m, v, own, total: sourceTotal(v), problem: sourceProblem(v, yardOf(m.materialId), own, m.quantityUnit) };
   });
   const any = rows.some((r) => r.total > 0);
-  const valid = lots !== null && any && rows.every((r) => !r.problem);
+  const valid = lots !== null && any && rows.every((r) => !r.problem) && trips.valid;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,8 +67,9 @@ export default function SendMoreDialog({ open, contract, yardOf, onClose, onSubm
     setBusy(true);
     setError("");
     try {
-      await onSubmit({ materials: rows.filter((r) => r.total > 0).map((r) => ({ materialId: r.m.materialId, sources: toSources(r.v) })) });
+      await onSubmit({ trips: trips.choices, materials: rows.filter((r) => r.total > 0).map((r) => ({ materialId: r.m.materialId, sources: toSources(r.v) })) });
       setValues({});
+      setTripRows([emptyTrip()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
@@ -125,6 +130,9 @@ export default function SendMoreDialog({ open, contract, yardOf, onClose, onSubm
               ))}
             </ul>
           )}
+
+          <h3 className="form-section">Vehicles &amp; Drivers</h3>
+          <TripPicker contractId={contract.id} rows={tripRows} onChange={setTripRows} />
         </div>
 
         {error && <p className="form-error" role="alert">{error}</p>}

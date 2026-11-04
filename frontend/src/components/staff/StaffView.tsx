@@ -15,9 +15,8 @@ import {
   Mail,
   MapPin,
   Fingerprint,
-  Laptop,
   AtSign,
-  ExternalLink,
+  Eye,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -126,8 +125,8 @@ export default function StaffView() {
                     </motion.h3>
                   </div>
                   <dl className="customer-details">
-                    <Detail icon={Hash} label="Staff ID" value={s.staffId} />
-                    <Detail icon={Briefcase} label="Department · Designation" value={`${s.department} · ${s.designation}`} />
+                    <Detail icon={Hash} label="Staff ID" value={s.staffId ?? ""} />
+                    <Detail icon={Briefcase} label="Department · Designation" value={[s.department, s.designation].filter(Boolean).join(" · ")} />
                     <Detail icon={Phone} label="Contact Number" value={s.contactNumber} />
                   </dl>
                 </motion.button>
@@ -217,12 +216,12 @@ export default function StaffView() {
                     exit={{ opacity: 0, transition: { duration: 0.1 } }}
                   >
                     <dl className="customer-expanded-details">
-                      <Detail icon={Hash} label="Staff ID" value={member.staffId} />
+                      <Detail icon={Hash} label="Staff ID" value={member.staffId ?? ""} />
                       <Detail icon={Phone} label="Contact Number" value={member.contactNumber} />
                       <Detail icon={Building2} label="Department" value={member.department} />
                       <Detail icon={Briefcase} label="Designation" value={member.designation} />
-                      <Detail icon={Cake} label="Date of Birth" value={formatDate(member.dateOfBirth)} />
-                      <Detail icon={CalendarDays} label="Date of Joining" value={formatDate(member.dateOfJoining)} />
+                      <Detail icon={Cake} label="Date of Birth" value={member.dateOfBirth ? formatDate(member.dateOfBirth) : ""} />
+                      <Detail icon={CalendarDays} label="Date of Joining" value={member.dateOfJoining ? formatDate(member.dateOfJoining) : ""} />
                       <div className="full">
                         <Detail icon={Mail} label="Email" value={member.email} />
                       </div>
@@ -233,7 +232,6 @@ export default function StaffView() {
 
                     <h4 className="form-section">Software Access</h4>
                     <dl className="customer-expanded-details">
-                      <Detail icon={Laptop} label="Software Designation" value={member.softwareDesignation} />
                       <Detail icon={AtSign} label="Username" value={member.username} />
                     </dl>
 
@@ -251,8 +249,8 @@ export default function StaffView() {
                           <span className="doc-row-meta">{member.files.aadharCard ? member.files.aadharCard.filename : "Not uploaded"}</span>
                         </div>
                         {member.files.aadharCard && (
-                          <button type="button" className="doc-view" onClick={() => openFile(member.files.aadharCard!.url)}>
-                            View <ExternalLink size={13} strokeWidth={1.75} />
+                          <button type="button" className="doc-view" onClick={() => openFile(member.files.aadharCard!.url, member.files.aadharCard!.filename)}>
+                            View <Eye size={13} strokeWidth={1.75} />
                           </button>
                         )}
                       </li>

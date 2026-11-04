@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
 
 from app.api.deps import DbSession, ensure_unique, not_found
 from app.api.v1.endpoints._files import add_file_routes
 from app.core.config import settings
+from app.models.contract import ContractTrip
 from app.models.driver import Driver
 from app.schemas.driver import DriverIn, DriverOut
 from app.services import files as file_service
@@ -63,6 +64,8 @@ def delete_driver(driver_id: int, db: DbSession):
     driver = db.get(Driver, driver_id)
     if driver is None:
         raise not_found("Driver")
+    if db.scalar(select(ContractTrip.id).where(ContractTrip.driver_id == driver_id).limit(1)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This driver has trips on contracts, so it can't be deleted.")
     file_service.delete_owner_files(db, "driver", driver_id)
     db.delete(driver)
     db.commit()

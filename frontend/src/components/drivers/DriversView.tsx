@@ -16,7 +16,7 @@ import {
   Binary,
   MapPin,
   IndianRupee,
-  ExternalLink,
+  Eye,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -248,8 +248,8 @@ export default function DriversView() {
                             <span className="doc-row-meta">{file ? file.filename : "Not uploaded"}</span>
                           </div>
                           {file && (
-                            <button type="button" className="doc-view" onClick={() => openFile(file.url)}>
-                              View <ExternalLink size={13} strokeWidth={1.75} />
+                            <button type="button" className="doc-view" onClick={() => openFile(file.url, file.filename)}>
+                              View <Eye size={13} strokeWidth={1.75} />
                             </button>
                           )}
                         </li>

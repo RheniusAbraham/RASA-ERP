@@ -1,6 +1,8 @@
-import { fileHref } from "@/lib/api";
+export const OPEN_FILE_EVENT = "rasa:open-file";
 
-/** Opens a file stored by the backend (e.g. an uploaded proof) in a new tab. */
-export function openFile(url: string) {
-  window.open(fileHref(url), "_blank", "noopener");
+export type OpenFileDetail = { url: string; name?: string };
+
+/** Opens a file stored by the backend (e.g. an uploaded proof) in the viewer window inside the software. */
+export function openFile(url: string, name?: string) {
+  window.dispatchEvent(new CustomEvent<OpenFileDetail>(OPEN_FILE_EVENT, { detail: { url, name } }));
 }

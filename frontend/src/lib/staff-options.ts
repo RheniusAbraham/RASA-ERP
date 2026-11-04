@@ -10,4 +10,3 @@ export const DEPARTMENTS = [
   "Safety",
 ];
 
-export const SOFTWARE_DESIGNATIONS = ["Trip Sheet Register"];

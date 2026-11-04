@@ -44,7 +44,7 @@ def test_create_truck_normalises_numbers_and_lists_all_documents(client):
     assert list(truck["documents"]) == DOC_TYPES
     assert truck["documents"]["roadTax"]["number"] == "RT-TN-998877"
     assert truck["documents"]["rc"]["file"] is None
-    assert truck["missingFiles"] == DOC_TYPES
+    assert truck["missingFiles"] == []  # proofs are optional for now
 
 
 def test_truck_validation(client):
@@ -59,12 +59,23 @@ def test_truck_validation(client):
         assert client.post(f"{API}/trucks", json=truck_payload(**{field: value})).status_code == 422, field
 
 
-def test_documents_must_be_complete_and_numbered(client):
-    incomplete = {k: v for k, v in documents().items() if k != "fc"}
-    assert client.post(f"{API}/trucks", json=truck_payload(documents=incomplete)).status_code == 422
-    assert client.post(f"{API}/trucks", json=truck_payload(documents=documents(extra={"validity": "2027-01-01", "expense": 1}))).status_code == 422
-    no_number = documents(roadTax={"number": " ", "validity": "2027-01-01", "expense": 1})
-    assert client.post(f"{API}/trucks", json=truck_payload(documents=no_number)).status_code == 422
+def test_documents_are_optional_but_must_be_known(client):
+    bare = truck_payload()
+    del bare["documents"]
+    made = client.post(f"{API}/trucks", json=bare)
+    assert made.status_code == 201 and made.json()["documents"] == {}
+    some = client.post(f"{API}/trucks", json=truck_payload(registrationNumber="TN 01 B 1", chassisNumber="X1", documents={"fc": {"validity": "2027-01-01"}}))
+    assert some.status_code == 201 and list(some.json()["documents"]) == ["fc"] and some.json()["documents"]["fc"]["expense"] is None
+    unknown = documents(extra={"validity": "2027-01-01", "expense": 1})
+    assert client.post(f"{API}/trucks", json=truck_payload(documents=unknown)).status_code == 422
+
+
+def test_documents_can_be_added_and_cleared_when_editing(client):
+    truck = make_truck(client, documents={})
+    changed = client.put(f"{API}/trucks/{truck['id']}", json=truck_payload(documents={"rc": {"validity": "2027-05-05", "expense": 10}}))
+    assert changed.status_code == 200 and list(changed.json()["documents"]) == ["rc"]
+    cleared = client.put(f"{API}/trucks/{truck['id']}", json=truck_payload(documents={}))
+    assert cleared.json()["documents"] == {}
 
 
 def test_registration_and_chassis_must_be_unique(client):
@@ -84,7 +95,7 @@ def test_upload_document_proofs(client):
 
     got = client.get(f"{API}/trucks/{truck['id']}").json()
     assert got["documents"]["rc"]["file"]["contentType"] == "image/png"
-    assert "rc" not in got["missingFiles"] and "fc" in got["missingFiles"]
+    assert got["missingFiles"] == []
     assert client.get(got["documents"]["rc"]["file"]["url"]).content == PNG_BYTES
 
 

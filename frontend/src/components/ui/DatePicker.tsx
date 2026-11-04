@@ -55,13 +55,22 @@ export default function DatePicker({ name, required, min, max, placeholder = "DD
   const openPicker = () => {
     const root = rootRef.current;
     if (root) {
-      const rect = root.getBoundingClientRect();
-      const bounds = root.closest("dialog")?.getBoundingClientRect();
-      const top = Math.max(bounds?.top ?? 0, 0);
-      const bottom = Math.min(bounds ? bounds.bottom - 84 : window.innerHeight, window.innerHeight - 12);
-      const below = bottom - rect.bottom - 8;
-      const above = rect.top - top - 16;
-      setPlacement(below < 380 && above > below ? "top" : "bottom");
+      // The calendar must fit inside what is really visible: the form's scrolling area, cut to the window
+      let scroller: HTMLElement | null = root.parentElement;
+      while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+      const visible = () => {
+        const box = scroller?.getBoundingClientRect();
+        return { top: Math.max(box?.top ?? 0, 0), bottom: Math.min(box?.bottom ?? window.innerHeight, window.innerHeight) };
+      };
+      const room = () => {
+        const rect = root.getBoundingClientRect();
+        const v = visible();
+        return { below: v.bottom - rect.bottom - 8, above: rect.top - v.top - 8 };
+      };
+      const NEEDED = 390;
+      const { below, above } = room();
+      // Open below unless only the space above is big enough. Below can always be scrolled into view; above can't.
+      setPlacement(below < NEEDED && above >= NEEDED ? "top" : "bottom");
     }
     const start = value ? fromISO(value) : fromISO(max && todayIso > max ? max : todayIso);
     setCursor(new Date(start.getFullYear(), start.getMonth(), 1));
@@ -97,6 +106,13 @@ export default function DatePicker({ name, required, min, max, placeholder = "DD
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
+
+  // A calendar that opens near the bottom of a scrolling form is scrolled fully into view
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => popupRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60);
+    return () => clearTimeout(t);
+  }, [open, placement]);
 
   // Keep keyboard focus on the active day
   useEffect(() => {

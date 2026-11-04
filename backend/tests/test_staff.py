@@ -13,7 +13,6 @@ STAFF = {
     "dateOfJoining": "2022-01-10",
     "email": "Anita.Menon@Company.com",
     "contactNumber": "+91 90000 00000",
-    "softwareDesignation": "Trip Sheet Register",
     "password": "s3cret-pass",
     "address": "5 Lake View, Kochi",
     "aadharNumber": "123456789012",
@@ -30,7 +29,7 @@ def test_create_staff_sets_username_and_never_returns_the_password(client):
     member = make_staff(client)
     assert member["username"] == "anita.menon@company.com"
     assert "password" not in member and "passwordHash" not in member
-    assert member["missingFiles"] == ["aadharCard"]
+    assert member["missingFiles"] == []  # the Aadhar card is optional for now
 
 
 def test_password_is_stored_hashed():
@@ -46,9 +45,7 @@ def test_staff_validation(client):
         "password": "short",
         "email": "not-an-email",
         "aadharNumber": "123",
-        "softwareDesignation": "Something Else",
         "dateOfBirth": "2999-01-01",
-        "staffId": "",
     }
     for field, value in bad.items():
         assert client.post(f"{API}/staff", json={**STAFF, field: value}).status_code == 422, field
@@ -83,3 +80,14 @@ def test_aadhar_card_upload_and_delete(client, tmp_path):
     assert folder.exists()
     assert client.delete(f"{API}/staff/{member['id']}").status_code == 204
     assert not folder.exists()
+
+
+def test_every_field_is_optional_for_now(client):
+    first = client.post(f"{API}/staff", json={})
+    second = client.post(f"{API}/staff", json={})  # empty Staff ID and email never collide
+    assert first.status_code == 201 and second.status_code == 201, first.text
+    body = first.json()
+    assert body["name"] == "" and body["staffId"] is None and body["dateOfBirth"] is None and body["username"] is None
+    assert body["missingFiles"] == []
+    only_name = client.put(f"{API}/staff/{body['id']}", json={"name": "Anita"})
+    assert only_name.status_code == 200 and only_name.json()["name"] == "Anita"

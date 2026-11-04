@@ -27,8 +27,8 @@ EARLIEST_YEAR = 1980
 
 class TruckDocumentIn(CamelModel):
     number: text(max_length=100) | None = None
-    validity: date
-    expense: float = Field(ge=0)
+    validity: date | None = None
+    expense: float | None = Field(default=None, ge=0)
 
 
 class TruckDocumentOut(TruckDocumentIn):
@@ -46,8 +46,8 @@ class TruckIn(CamelModel):
     odometer: float = Field(ge=0)
     fuel_capacity: float = Field(gt=0)
     tyre_layout: str
-    #: One entry for each of rc, fc, roadTax, insurance, nationalPermit, localPermit, pollution
-    documents: dict[str, TruckDocumentIn]
+    #: Any of rc, fc, roadTax, insurance, nationalPermit, localPermit, pollution. All are optional for now.
+    documents: dict[str, TruckDocumentIn] = {}
 
     @field_validator("registration_number")
     @classmethod
@@ -75,18 +75,10 @@ class TruckIn(CamelModel):
         return value
 
     @model_validator(mode="after")
-    def _documents_complete(self):
-        missing = [d for d in TRUCK_DOC_TYPES if d not in self.documents]
+    def _known_documents(self):
         unknown = [d for d in self.documents if d not in TRUCK_DOC_TYPES]
-        if missing or unknown:
-            raise ValueError(
-                f"documents must contain exactly: {', '.join(TRUCK_DOC_TYPES)}"
-                + (f" (missing: {', '.join(missing)})" if missing else "")
-                + (f" (unknown: {', '.join(unknown)})" if unknown else "")
-            )
-        for doc_type in DOCS_NEEDING_A_NUMBER:
-            if not (self.documents[doc_type].number or "").strip():
-                raise ValueError(f"documents.{doc_type}.number is required")
+        if unknown:
+            raise ValueError(f"unknown documents: {', '.join(unknown)}. Choose from: {', '.join(TRUCK_DOC_TYPES)}")
         return self
 
 

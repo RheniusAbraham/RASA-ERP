@@ -47,14 +47,14 @@ export default function SlideToConfirm({ label, hint, icon, onConfirm, resetAfte
   const thumbColor = useTransform(
     progress,
     [0, 0.7, 1],
-    dark ? ["#3a3a52", "#2a2a3d", "#1e1e2d"] : success ? ["#2fb87a", "#27a36c", "#1f8a5b"] : ["#9b72f1", "#7f8fe8", "#2fb87a"],
+    dark ? ["#1d6048", "#14573f", "#0f3d2e"] : success ? ["#2fb87a", "#27a36c", "#1f8a5b"] : ["#14573f", "#1d7a58", "#2fb87a"],
   );
   const glow = useTransform(progress, (p) =>
     dark
-      ? `0 ${6 + p * 6}px ${14 + p * 22}px rgba(30, 30, 45, ${0.3 + p * 0.2})`
+      ? `0 ${6 + p * 6}px ${14 + p * 22}px rgba(15, 61, 46, ${0.3 + p * 0.2})`
       : success
         ? `0 ${6 + p * 6}px ${14 + p * 22}px rgba(47, 184, 122, ${0.4 + p * 0.2})`
-        : `0 ${6 + p * 6}px ${14 + p * 22}px rgba(${Math.round(155 - p * 108)}, ${Math.round(114 + p * 70)}, ${Math.round(241 - p * 119)}, ${0.4 + p * 0.2})`,
+        : `0 ${6 + p * 6}px ${14 + p * 22}px rgba(${Math.round(20 + p * 27)}, ${Math.round(87 + p * 97)}, ${Math.round(63 + p * 59)}, ${0.4 + p * 0.2})`,
   );
   const iconRotate = useTransform(progress, [0, 1], [0, 360]);
   const textOpacity = useTransform(x, (v) => Math.max(0, 1 - v / (max() * 0.6 || 1)));

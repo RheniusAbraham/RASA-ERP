@@ -207,6 +207,14 @@ def update_material(material_id: int, payload: MaterialIn, db: DbSession):
     material = db.get(Material, material_id)
     if material is None:
         raise not_found("Material")
+    # the total can't drop below the units that are accounted for: lost, damaged, waiting at other sites, and on contracts
+    held = _distribution(db, material)
+    needed = held.lost + held.damaged + held.elsewhere + held.in_use
+    if payload.total_quantity_owned < needed:
+        raise conflict(
+            f"{needed} {material.quantity_unit} are accounted for ({held.in_use} on contracts, {held.damaged} damaged, "
+            f"{held.elsewhere} waiting at other sites, {held.lost} written off), so the total owned can't be less than {needed}."
+        )
     for field, value in payload.model_dump().items():
         setattr(material, field, value)
     db.commit()

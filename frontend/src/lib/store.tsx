@@ -12,6 +12,7 @@ import type { Driver, DriverFiles, DriverInput } from "@/components/drivers/AddD
 import type { Truck, TruckInput } from "@/components/fleet/AddTruckDialog";
 import type { Material, MaterialInput } from "@/components/materials/AddMaterialDialog";
 import type { Staff, StaffFiles, StaffInput } from "@/components/staff/AddStaffDialog";
+import type { InvoiceSnapshot } from "@/lib/invoice";
 import { api, createWithFiles, updateWithFiles } from "@/lib/api";
 import { DOCUMENTS } from "@/lib/fleet-options";
 
@@ -62,6 +63,11 @@ type DataStore = {
   /** Records a payment (with its proof images) against a billing line of a contract */
   addPayment: (contractId: number, input: PaymentInput) => Promise<void>;
   voidPayment: (contractId: number, paymentId: number, reason: string) => Promise<void>;
+  /** Writes off what is left on a billing line, with a reason (the whole balance) */
+  waiveBalance: (contractId: number, line: string, reason: string) => Promise<void>;
+  voidWaiver: (contractId: number, waiverId: number, reason: string) => Promise<void>;
+  /** Issues the invoice for a billing line the first time it is viewed (or refreshes what it shows if the bill changed) */
+  saveInvoice: (contractId: number, lineKey: string, snapshot: InvoiceSnapshot) => Promise<void>;
   deleteContract: (id: number) => Promise<void>;
 
   drivers: Driver[];
@@ -239,6 +245,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     },
     voidPayment: async (contractId, paymentId, reason) => {
       replaceIn(setContracts, await api.post<Contract>(`/contracts/${contractId}/payments/${paymentId}/void`, { reason }));
+    },
+    waiveBalance: async (contractId, line, reason) => {
+      replaceIn(setContracts, await api.post<Contract>(`/contracts/${contractId}/waivers`, { line, reason }));
+    },
+    voidWaiver: async (contractId, waiverId, reason) => {
+      replaceIn(setContracts, await api.post<Contract>(`/contracts/${contractId}/waivers/${waiverId}/void`, { reason }));
+    },
+    saveInvoice: async (contractId, lineKey, snapshot) => {
+      replaceIn(setContracts, await api.put<Contract>(`/contracts/${contractId}/invoices/${lineKey}`, { snapshot }));
     },
     deleteContract: async (id) => {
       await api.delete(`/contracts/${id}`);

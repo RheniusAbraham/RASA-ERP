@@ -1,4 +1,5 @@
-from tests.test_contracts import API, contract_payload, dispatch_payload, lines, make_customer, make_material, pay
+from tests.conftest import next_trips
+from tests.test_contracts import API, contract_payload, dispatch_payload, lines, make_customer, make_material, pay, settle
 
 
 def concluded(client, material, sent, intact, damaged, destination="Back to Yard", site_note=None):
@@ -9,6 +10,7 @@ def concluded(client, material, sent, intact, damaged, destination="Back to Yard
     assert client.post(f"{url}/dispatch", json=dispatch_payload((material, sent))).status_code == 200
     assert client.post(f"{url}/deploy", json={"confirmEarlyStart": True}).status_code == 200
     item = {"materialId": material["id"], "intact": intact, "damaged": damaged, "destination": destination, "siteNote": site_note}
+    settle(client, url)
     done = client.post(f"{url}/conclude", json={"materials": [item]})
     assert done.status_code == 200, done.text
     return done.json()
@@ -173,7 +175,7 @@ def test_more_materials_can_be_sent_to_a_running_contract(client):
     _, contract, url = plan(client, pipes, 20, "Running")
     assert dispatch_from(client, url, pipes, 20, [{"lotId": None, "quantity": 20}]).status_code == 200  # 20 from the yard
 
-    more = lambda sources: client.post(f"{url}/send-more", json={"materials": [{"materialId": pipes["id"], "sources": sources}]})
+    more = lambda sources: client.post(f"{url}/send-more", json={"trips": next_trips(), "materials": [{"materialId": pipes["id"], "sources": sources}]})
     assert more([{"lotId": lot["id"], "quantity": 31}]).status_code == 422  # only 30 are waiting
     assert more([{"lotId": None, "quantity": 51}]).status_code == 422  # only 50 are left in the yard
     done = more([{"lotId": lot["id"], "quantity": 30}, {"lotId": None, "quantity": 5}])
@@ -186,13 +188,13 @@ def test_more_materials_can_be_sent_to_a_running_contract(client):
 
     # only materials that are on the contract, and only while it is running
     other = make_material(client, "Other", owned=10)
-    assert client.post(f"{url}/send-more", json={"materials": [{"materialId": other["id"], "sources": [{"lotId": None, "quantity": 1}]}]}).status_code == 422
+    assert client.post(f"{url}/send-more", json={"trips": next_trips(), "materials": [{"materialId": other["id"], "sources": [{"lotId": None, "quantity": 1}]}]}).status_code == 422
     _, estimated, est_url = plan(client, pipes, 1, "Not yet")
     assert more_for(client, est_url, pipes).status_code == 409
 
 
 def more_for(client, url, material):
-    return client.post(f"{url}/send-more", json={"materials": [{"materialId": material["id"], "sources": [{"lotId": None, "quantity": 1}]}]})
+    return client.post(f"{url}/send-more", json={"trips": next_trips(), "materials": [{"materialId": material["id"], "sources": [{"lotId": None, "quantity": 1}]}]})
 
 
 def test_units_can_move_straight_to_another_running_contract_when_concluding(client):
@@ -208,6 +210,7 @@ def test_units_can_move_straight_to_another_running_contract_when_concluding(cli
 
     def conclude(target, intact=40, destination="Moved to Another Site"):
         item = {"materialId": pipes["id"], "intact": intact, "damaged": 0, "destination": destination, "assignToContractId": target}
+        settle(client, a_url)
         return client.post(f"{a_url}/conclude", json={"materials": [item]})
 
     # only a running contract with the material, and only for intact units that move on
@@ -252,19 +255,41 @@ def test_a_planned_contract_does_not_block_the_yard_when_other_sites_can_cover_i
     assert dispatch_from(client, planned_url, pipes, 60, [{"lotId": lot["id"], "quantity": 40}, {"lotId": None, "quantity": 20}]).status_code == 200
 
 
+def test_a_contract_with_a_balance_cannot_be_concluded(client):
+    pipes = make_material(client, "Pipes", owned=100)
+    customer = make_customer(client, "Owes money")
+    contract = client.post(f"{API}/contracts", json=contract_payload(customer["id"], lines((pipes, 5)))).json()
+    url = f"{API}/contracts/{contract['id']}"
+    assert client.post(f"{url}/dispatch", json=dispatch_payload((pipes, 5))).status_code == 200
+    assert client.post(f"{url}/deploy", json={"confirmEarlyStart": True}).status_code == 200
+    body = {"materials": [{"materialId": pipes["id"], "intact": 5, "damaged": 0, "destination": "Back to Yard"}]}
+
+    preview = client.get(f"{url}/conclusion-preview").json()
+    assert preview["totalOutstanding"] > 0 and client.get(url).json()["status"] == "Deployed"  # a preview changes nothing
+    refused = client.post(f"{url}/conclude", json=body)
+    assert refused.status_code == 409 and "still unpaid" in refused.json()["detail"]
+    assert client.get(url).json()["status"] == "Deployed" and stock(client, pipes)["inUse"] == 5  # nothing was changed
+
+    settle(client, url)
+    assert client.post(f"{url}/conclude", json=body).status_code == 200
+
+
 def test_only_a_concluded_contract_can_be_closed(client):
     pipes = make_material(client, "Pipes", owned=100)
     done = concluded(client, pipes, sent=10, intact=10, damaged=0)
     url = f"{API}/contracts/{done['id']}"
     assert done["status"] == "Concluded" and done["closedAt"] is None
 
-    owed = done["totalOutstanding"]
-    assert owed > 0
+    assert done["totalOutstanding"] == 0 and done["payments"]  # it could only be concluded once paid
+    # voiding a payment after concluding leaves a balance, and a contract with a balance can't be closed
+    voided = client.post(f"{url}/payments/{done['payments'][0]['id']}/void", json={"reason": "Entered wrongly"})
+    assert voided.status_code == 200 and voided.json()["totalOutstanding"] > 0
     refused_unpaid = client.post(f"{url}/close")
     assert refused_unpaid.status_code == 409 and "still unpaid" in refused_unpaid.json()["detail"]
-    for line in done["billingLines"]:
+    for line in voided.json()["billingLines"]:
         if line["balance"] > 0:
-            r = pay(client, url, line["key"], line["balance"], paid_on=done["workEndedOn"]); assert r.status_code == 201, r.text
+            r = pay(client, url, line["key"], line["balance"], paid_on=done["workEndedOn"])
+            assert r.status_code == 201, r.text
 
     closed = client.post(f"{url}/close")
     assert closed.status_code == 200, closed.text
@@ -287,3 +312,17 @@ def test_only_a_concluded_contract_can_be_closed(client):
     open_contract = client.post(f"{API}/contracts", json=contract_payload(customer["id"], lines((pipes, 1)))).json()
     refused = client.post(f"{API}/contracts/{open_contract['id']}/close")
     assert refused.status_code == 409 and "Conclude the contract" in refused.json()["detail"]
+
+
+def test_the_total_owned_cannot_drop_below_the_units_that_are_accounted_for(client):
+    pipes = make_material(client, "Pipes", owned=100)
+    concluded(client, pipes, sent=50, intact=30, damaged=10)  # 10 lost, 10 damaged: 20 are written off or damaged
+    customer = make_customer(client, "Next customer")
+    client.post(f"{API}/contracts", json=contract_payload(customer["id"], lines((pipes, 25))))  # 25 planned on a contract
+    row = client.get(f"{API}/materials/{pipes['id']}").json()
+    body = {k: row[k] for k in ("name", "quantityUnit", "structuralDescription", "additionalInformation")}
+
+    # lost 10 + damaged 10 + on contracts 25 = 45
+    too_low = client.put(f"{API}/materials/{pipes['id']}", json={**body, "totalQuantityOwned": 44})
+    assert too_low.status_code == 409 and "can't be less than 45" in too_low.json()["detail"]
+    assert client.put(f"{API}/materials/{pipes['id']}", json={**body, "totalQuantityOwned": 45}).status_code == 200

@@ -12,8 +12,8 @@ import { TyreLayoutDiagram } from "./TyreLayoutDiagram";
 
 export type TruckDocumentInput = {
   number?: string;
-  validity: string;
-  expense: number;
+  validity?: string;
+  expense?: number;
 };
 
 /** The truck's details; the proof files are uploaded after it is created */
@@ -55,7 +55,7 @@ function RupeeInput({ name, placeholder, defaultValue }: { name: string; placeho
   return (
     <div className="input-prefix">
       <span aria-hidden>₹</span>
-      <input name={name} type="number" min="0" step="0.01" inputMode="decimal" placeholder={placeholder} defaultValue={defaultValue} required />
+      <input name={name} type="number" min="0" step="0.01" inputMode="decimal" placeholder={placeholder} defaultValue={defaultValue} />
     </div>
   );
 }
@@ -96,13 +96,17 @@ export default function AddTruckDialog({ open, editing, onClose, onSubmit }: Pro
     const documents: Record<string, TruckDocumentInput> = {};
     const files: Record<string, File> = {};
     for (const doc of DOCUMENTS) {
+      // Documents are optional for now: one is saved only when something was filled in or attached
       const proof = proofs[doc.key];
-      if (!proof && !editing?.documents[doc.key]?.file) return;
+      const number = doc.numberLabel ? get(`${doc.key}-number`) : "";
+      const validity = get(`${doc.key}-validity`);
+      const expense = get(`${doc.key}-expense`);
       if (proof) files[doc.key] = proof;
+      if (!number && !validity && !expense && !proof && !editing?.documents[doc.key]?.file) continue;
       documents[doc.key] = {
-        number: doc.numberLabel ? get(`${doc.key}-number`) : undefined,
-        validity: get(`${doc.key}-validity`),
-        expense: Number(get(`${doc.key}-expense`)),
+        number: number || undefined,
+        validity: validity || undefined,
+        expense: expense === "" ? undefined : Number(expense),
       };
     }
 
@@ -230,17 +234,17 @@ export default function AddTruckDialog({ open, editing, onClose, onSubmit }: Pro
 
         {DOCUMENTS.map((doc) => (
           <section key={doc.key} className="doc-group">
-            <h3 className="form-section">{doc.title}</h3>
+            <h3 className="form-section">{doc.title} <small className="optional-tag">(optional)</small></h3>
             <div className="form-grid">
               {doc.numberLabel && (
                 <label className="field">
                   <span>{doc.numberLabel}</span>
-                  <input name={`${doc.key}-number`} defaultValue={editing?.documents[doc.key]?.number ?? undefined} type="text" placeholder={doc.numberPlaceholder} required autoComplete="off" />
+                  <input name={`${doc.key}-number`} defaultValue={editing?.documents[doc.key]?.number ?? undefined} type="text" placeholder={doc.numberPlaceholder} autoComplete="off" />
                 </label>
               )}
               <div className="field">
                 <span>{doc.dateLabel}</span>
-                <DatePicker name={`${doc.key}-validity`} defaultValue={editing?.documents[doc.key]?.validity} required />
+                <DatePicker name={`${doc.key}-validity`} defaultValue={editing?.documents[doc.key]?.validity} />
               </div>
               <label className="field">
                 <span>{doc.expenseLabel}</span>
@@ -253,7 +257,6 @@ export default function AddTruckDialog({ open, editing, onClose, onSubmit }: Pro
                   file={proofs[doc.key] ?? null}
                   onChange={(f) => setProofs((p) => ({ ...p, [doc.key]: f }))}
                   maxMB={25}
-                  required={!editing?.documents[doc.key]?.file}
                   existing={editing?.documents[doc.key]?.file}
                 />
               </div>

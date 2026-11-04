@@ -177,14 +177,14 @@ DRIVER_FILES = {
 }
 STAFF_FILES = {
     "photo": FileRule("image", required=False),
-    "aadharCard": FileRule("pdf"),
+    "aadharCard": FileRule("pdf", required=False),
 }
 TRUCK_FILES = {
-    "rc": FileRule("document"),
-    "fc": FileRule("pdf"),
-    "roadTax": FileRule("pdf"),
-    "insurance": FileRule("document"),
-    "nationalPermit": FileRule("pdf"),
-    "localPermit": FileRule("pdf"),
-    "pollution": FileRule("pdf"),
+    "rc": FileRule("document", required=False),
+    "fc": FileRule("pdf", required=False),
+    "roadTax": FileRule("pdf", required=False),
+    "insurance": FileRule("document", required=False),
+    "nationalPermit": FileRule("pdf", required=False),
+    "localPermit": FileRule("pdf", required=False),
+    "pollution": FileRule("pdf", required=False),
 }

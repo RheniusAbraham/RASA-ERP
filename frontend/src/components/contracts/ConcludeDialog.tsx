@@ -6,6 +6,8 @@ import type { BillingLine, Contract } from "./AddContractDialog";
 import { PAYMENT_METHODS, ProofPicker, type PaymentInput } from "./UpdatePaymentPanel";
 import Combobox from "@/components/ui/Combobox";
 import DatePicker from "@/components/ui/DatePicker";
+import TripPicker, { useTrips, type TripChoice, type TripRow } from "./TripPicker";
+import { api } from "@/lib/api";
 import { daysUntil, formatDate, todayISO } from "@/lib/dates";
 
 /** What came back of one material when the contract is concluded. */
@@ -24,6 +26,8 @@ export type RetrievedInput = {
 };
 
 export type ConcludeInput = {
+  /** The trucks and drivers that brought the materials back (optional) */
+  returnTrips: TripChoice[];
   /** The day the work really ended */
   workEndedOn: string;
   materials: RetrievedInput[];
@@ -154,6 +158,26 @@ export default function ConcludeDialog({ open, contract, contracts, mode, initia
   }, [open]);
 
   const concluding = mode === "conclude";
+  // an optional return trip: who collected the materials, with which truck
+  const [returnRows, setReturnRows] = useState<TripRow[]>([]);
+  const returnTrips = useTrips(contract.id, returnRows);
+  // what the customer would owe if the work ended on the chosen day: the contract can only be concluded once that is paid
+  const [preview, setPreview] = useState<Contract | null>(null);
+  useEffect(() => {
+    if (!open || mode !== "conclude" || !day) return;
+    let current = true;
+    api
+      .get<Contract>(`/contracts/${contract.id}/conclusion-preview?workEndedOn=${day}`)
+      .then((c) => current && setPreview(c))
+      .catch(() => current && setPreview(null));
+    return () => {
+      current = false;
+    };
+  }, [open, mode, day, contract.id, contract.payments]);
+  const bill = preview ?? contract;
+  const owed = preview ? preview.totalOutstanding : null;
+  const unpaid = concluding && (owed === null || owed > 0.01);
+  const returnOk = returnRows.length === 0 || returnTrips.valid;
   const perDay = contract.finalDailyCost ?? contract.dailyCost;
   // days past the end date up to the chosen day, charged by the day
   const extraDays = day ? Math.max(daysUntil(day) - daysUntil(contract.endDate), 0) : 0;
@@ -188,6 +212,7 @@ export default function ConcludeDialog({ open, contract, contracts, mode, initia
     setError("");
     try {
       await onSubmit({
+        returnTrips: returnTrips.choices,
         workEndedOn: day,
         materials: materials.map((x) => ({
           materialId: x.m.materialId,
@@ -262,26 +287,31 @@ export default function ConcludeDialog({ open, contract, contracts, mode, initia
           {concluding && (
             <>
               <h3 className="form-section">Payments</h3>
-              {contract.billingLines.length === 0 ? (
+              {bill.billingLines.length === 0 ? (
                 <p className="breakdown-hint">Nothing is billed yet.</p>
               ) : (
                 <>
                   <ul className="conclude-pay-list">
-                    {contract.billingLines.map((l) => (
+                    {bill.billingLines.map((l) => (
                       <PaymentLine key={l.key} line={l} onPay={onPay} />
                     ))}
                   </ul>
-                  <div className="conclude-pay-total" data-owing={contract.totalOutstanding > 0}>
+                  <div className="conclude-pay-total" data-owing={bill.totalOutstanding > 0}>
                     <span>
-                      Received <strong>{rupees(contract.totalReceived)}</strong>
+                      Received <strong>{rupees(bill.totalReceived)}</strong>
                     </span>
                     <span>
-                      Outstanding <strong>{rupees(contract.totalOutstanding)}</strong>
+                      Outstanding <strong>{rupees(bill.totalOutstanding)}</strong>
                     </span>
                   </div>
-                  {contract.totalOutstanding > 0 && (
+                  {bill.totalOutstanding > 0.01 && (
                     <p className="conclude-owing" role="note">
-                      {rupees(contract.totalOutstanding)} is still unpaid. You can conclude the contract, and the balance stays on record to collect.
+                      {rupees(bill.totalOutstanding)} is still unpaid. Record the payments above to conclude the contract.
+                    </p>
+                  )}
+                  {bill.creditBalance > 0.01 && (
+                    <p className="conclude-owing" role="note">
+                      Overpaid by {rupees(bill.creditBalance)}. Check that no payment was entered twice.
                     </p>
                   )}
                 </>
@@ -415,6 +445,9 @@ export default function ConcludeDialog({ open, contract, contracts, mode, initia
                   </li>
                 ))}
               </ul>
+
+              <h3 className="form-section">Return Trip (optional)</h3>
+              <TripPicker contractId={contract.id} rows={returnRows} onChange={setReturnRows} optional addLabel="Add return vehicle" />
             </>
           )}
         </div>
@@ -424,14 +457,18 @@ export default function ConcludeDialog({ open, contract, contracts, mode, initia
         <div className="dialog-footer">
           <span className="dialog-hint">
             {concluding
-              ? materialsOk
+              ? unpaid
+                ? owed === null
+                  ? "Checking what the customer owes…"
+                  : `Settle ₹${money.format(owed)} to conclude: record the payments above.`
+                : materialsOk
                 ? "The contract is closed once you confirm."
                 : "Fill in what came back of every material, and where it went, to conclude."
               : "This changes what the customer is charged."}
           </span>
           <div className="dialog-footer-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
-            <button type="button" className="btn btn-primary" onClick={submit} disabled={busy || !day || (concluding && !materialsOk)}>
+            <button type="button" className="btn btn-primary" onClick={submit} disabled={busy || !day || (concluding && (!materialsOk || unpaid || !returnOk))}>
               <CheckCheck size={16} strokeWidth={1.75} /> {busy ? "Saving…" : concluding ? "Yes, conclude" : "Save end day"}
             </button>
           </div>

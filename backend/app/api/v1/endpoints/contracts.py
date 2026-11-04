@@ -1,13 +1,13 @@
 from datetime import date, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import object_session, selectinload
 
 from app.api.deps import DbSession, not_found
-from app.models.contract import Contract, ContractMaterial, Payment
+from app.models.contract import Contract, ContractMaterial, Invoice, Payment, Waiver
 from app.models.stock import ContractMaterialSource
 from app.models.customer import Customer
 from app.models.material import Material
@@ -25,15 +25,19 @@ from app.schemas.contract import (
     ContractOut,
     DeployIn,
     DispatchIn,
+    InvoiceIn,
     PaymentOut,
     ProofOut,
     VoidPaymentIn,
+    WaiveIn,
+    WaiverOut,
 )
 from app.core.config import settings
 from app.services import deployment
 from app.services import files as file_service
 from app.services import stock as stock_service
 from app.services import payments as payment_service
+from app.services import trips as trip_service
 from app.services.files import FileRule
 from app.services.contract_billing import (
     EXTENSION_GRACE_DAYS,
@@ -77,21 +81,28 @@ def _add_billing(contract: Contract, out: ContractOut) -> None:
         return payment_service.round_money(p.cost * worked / p.days)
 
     lines = [(str(i + 1), p.label.replace("month", "Month"), charged(p)) for i, p in enumerate(periods)]
+    loading = contract.loading_charges or 0.0
+    bill_loading = contract.loading_billed and loading > 0
+    if bill_loading:  # billed once, first, and due as soon as the materials are sent out
+        lines.insert(0, (payment_service.LOADING_KEY, "Loading/Unloading Charges", loading))
     if out.extended_days > 0:
         lines.append((payment_service.EXTENSION_KEY, "Extended Period", out.extension_amount))
     counted = [(p.line, p.amount) for p in contract.payments if p.voided_at is None]
-    computed = payment_service.billing_lines(lines, counted)
+    counted_waivers = [(w.line, w.amount) for w in contract.waivers if w.voided_at is None]
+    computed = payment_service.billing_lines(lines, counted, counted_waivers)
 
     accrued_by_key: dict[str, float] = {}
     for i, p in enumerate(periods):
         worked = min(max((now - p.from_).days + 1, 0), p.days)
         accrued_by_key[str(i + 1)] = payment_service.round_money(p.cost * worked / p.days) if p.days else 0.0
+    if bill_loading:
+        accrued_by_key[payment_service.LOADING_KEY] = loading
     accrued_by_key[payment_service.EXTENSION_KEY] = out.extension_amount  # extra days are only charged once they have passed
 
     out.billing_lines = [
         BillingLineOut(
             key=l.key, label=l.label, amount=l.amount, paid=l.paid, credit_in=l.credit_in,
-            credit_out=l.credit_out, balance=l.balance, status=l.status,
+            credit_out=l.credit_out, waived=l.waived, balance=l.balance, status=l.status,
             accrued=accrued_by_key.get(l.key, 0.0),
             due_now=payment_service.round_money(max(accrued_by_key.get(l.key, 0.0) - l.paid - l.credit_in, 0.0)),
         )
@@ -100,8 +111,13 @@ def _add_billing(contract: Contract, out: ContractOut) -> None:
     out.total_billed = payment_service.round_money(sum(l.amount for l in computed))
     out.total_received = payment_service.round_money(sum(amount for _, amount in counted))
     out.total_outstanding = payment_service.round_money(sum(l.balance for l in computed))
+    out.total_waived = payment_service.round_money(sum(l.waived for l in computed))
     out.credit_balance = computed[-1].credit_out if computed else 0.0
 
+    out.waivers = [
+        WaiverOut(id=w.id, line=w.line, amount=w.amount, reason=w.reason, waived_on=w.waived_on, voided=w.voided_at is not None, void_reason=w.void_reason)
+        for w in contract.waivers
+    ]
     db = object_session(contract)
     stored = file_service.files_for(db, "payment", [p.id for p in contract.payments]) if db is not None else {}
     out.payments = [
@@ -195,7 +211,7 @@ def _refresh_daily(contract: Contract) -> None:
 def _load(db: DbSession, contract_id: int) -> Contract | None:
     return db.scalars(
         select(Contract)
-        .options(selectinload(Contract.items).selectinload(ContractMaterial.material), selectinload(Contract.customer), selectinload(Contract.payments))
+        .options(selectinload(Contract.items).selectinload(ContractMaterial.material), selectinload(Contract.customer), selectinload(Contract.payments), selectinload(Contract.trips))
         .where(Contract.id == contract_id)
         .execution_options(populate_existing=True)  # re-read collections (payments) that changed in this session
     ).first()
@@ -288,7 +304,16 @@ def update_contract(contract_id: int, payload: ContractIn, db: DbSession):
         raise HTTPException(422, "The start date can't be changed once the contract is deployed: the work has started.")
     if db.get(Customer, payload.customer_id) is None:
         raise not_found("Customer")
-    _sync_items(db, contract, payload.materials)  # checks first, so a refusal changes nothing
+    if contract.status == "Estimated":
+        _sync_items(db, contract, payload.materials)  # checks first, so a refusal changes nothing
+    else:
+        # materials have left the yard: changing the list would make them disappear from the stock figures
+        sent = {i.material_id: i.quantity for i in contract.items}
+        if {w.material_id: w.quantity for w in payload.materials} != sent:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "The materials can't be changed once they have been dispatched. Use 'Send more' to add units, or conclude the contract to bring them back.",
+            )
     for field, value in payload.model_dump(exclude={"materials"}).items():
         setattr(contract, field, value)
     _refresh_daily(contract)
@@ -305,6 +330,7 @@ def dispatch_contract(contract_id: int, payload: DispatchIn, db: DbSession):
     if contract.status != "Estimated":
         raise HTTPException(status.HTTP_409_CONFLICT, "This contract has already been dispatched")
 
+    trip_service.add_trips(db, contract, "Dispatch", payload.trips, deployment.today())
     items = {item.material_id: item for item in contract.items}
     sent = {m.material_id: m.quantity for m in payload.materials}
     if len(sent) != len(payload.materials) or set(sent) != set(items):
@@ -331,6 +357,7 @@ def dispatch_contract(contract_id: int, payload: DispatchIn, db: DbSession):
     contract.final_cost = payload.final_cost
     _refresh_daily(contract)
     contract.loading_charges = payload.loading_charges
+    contract.loading_billed = True  # from now on this is part of what the customer pays
     contract.status = "Dispatched"
     contract.dispatched_at = datetime.now()
     db.commit()
@@ -350,6 +377,7 @@ def send_more(contract_id: int, payload: SendMoreIn, db: DbSession):
         raise not_found("Contract")
     if contract.status not in ("Dispatched", "Deployed"):
         raise HTTPException(status.HTTP_409_CONFLICT, "More materials can only be sent to a contract that has been dispatched and is not concluded")
+    trip_service.add_trips(db, contract, "Send more", payload.trips, deployment.today())
     items = {item.material_id: item for item in contract.items}
     ids = [m.material_id for m in payload.materials]
     if len(set(ids)) != len(ids) or not set(ids) <= set(items):
@@ -404,6 +432,26 @@ def _check_work_end(contract: Contract, day: date) -> None:
         raise HTTPException(422, f"The work can't have ended before the contract started on {contract.start_date.isoformat()}.")
     if day > today:
         raise HTTPException(422, "The work can't end in the future. Choose today or an earlier day.")
+
+
+@router.get("/{contract_id}/conclusion-preview", response_model=ContractOut)
+def conclusion_preview(contract_id: int, db: DbSession, work_ended_on: Annotated[date | None, Query(alias="workEndedOn")] = None):
+    """What the contract would be billed, and what would still be owed, if the work ended on that day. Changes nothing."""
+    deployment.auto_deploy_due(db)
+    contract = _load(db, contract_id)
+    if contract is None:
+        raise not_found("Contract")
+    if contract.status != "Deployed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a deployed contract can be concluded")
+    day = work_ended_on or deployment.today()
+    _check_work_end(contract, day)
+    try:
+        with db.no_autoflush:
+            contract.status = "Concluded"
+            contract.work_ended_on = day
+            return _out(contract)
+    finally:
+        db.rollback()
 
 
 @router.post("/{contract_id}/conclude", response_model=ContractOut)
@@ -465,11 +513,16 @@ def conclude_contract(contract_id: int, payload: ConcludeIn, db: DbSession):
             raise HTTPException(422, f"{item.name}: the contract with {target.customer.name} is not running, or does not have this material.")
         targets[material_id] = target
 
+    trip_service.add_trips(db, contract, "Return", payload.return_trips, deployment.today())
     contract.status = "Concluded"
     # when it was recorded: today on the server's clock (which the tests can move)
     contract.concluded_at = datetime.combine(deployment.today(), datetime.now().time())
     contract.work_ended_on = day
     db.flush()
+    owed = _out(contract).total_outstanding
+    if owed > 0.01:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, f"₹{owed:,.2f} is still unpaid: record the payments before concluding")
     lots = stock_service.record_conclusion(db, contract)  # what came back goes where it belongs
     for material_id, target in targets.items():
         # the lot that was just made goes straight to the other contract: it never passes through the yard
@@ -591,6 +644,42 @@ def add_payment(
     return _out(_load(db, contract_id))
 
 
+def _financial_year(day: date) -> str:
+    """"2026-27" for a date: the financial year runs April to March."""
+    start = day.year if day.month >= 4 else day.year - 1
+    return f"{start}-{(start + 1) % 100:02d}"
+
+
+def _next_invoice_number(db: DbSession, day: date) -> str:
+    prefix = f"RC/{_financial_year(day)}/"
+    used = db.scalars(select(Invoice.number).where(Invoice.number.like(f"{prefix}%"))).all()
+    last = max((int(n[len(prefix):]) for n in used if n[len(prefix):].isdigit()), default=0)
+    return f"{prefix}{last + 1:04d}"
+
+
+@router.put("/{contract_id}/invoices/{line_key}", response_model=ContractOut)
+def save_invoice(contract_id: int, line_key: str, payload: InvoiceIn, db: DbSession):
+    """Creates the invoice for a billing line the first time it is viewed (next number, today's date), or refreshes
+    what an existing one shows when the bill changed. Its number and date never change."""
+    deployment.auto_deploy_due(db)
+    contract = _load(db, contract_id)
+    if contract is None:
+        raise not_found("Contract")
+    if line_key not in _valid_lines(contract):
+        raise HTTPException(422, f"There is nothing billed under '{line_key}', so there is no invoice for it.")
+    invoice = next((i for i in contract.invoices if i.line_key == line_key), None)
+    if invoice is None:
+        today = deployment.today()
+        invoice = Invoice(
+            contract_id=contract.id, line_key=line_key, number=_next_invoice_number(db, today), invoice_date=today, snapshot=payload.snapshot
+        )
+        db.add(invoice)
+    else:
+        invoice.snapshot = payload.snapshot
+    db.commit()
+    return _out(_load(db, contract_id))
+
+
 @router.get("/{contract_id}/payments/{payment_id}/proofs/{kind}")
 def download_proof(contract_id: int, payment_id: int, kind: str, db: DbSession):
     payment = db.get(Payment, payment_id)
@@ -624,11 +713,57 @@ def void_payment(contract_id: int, payment_id: int, payload: VoidPaymentIn, db: 
     return _out(_load(db, contract_id))
 
 
+@router.post("/{contract_id}/waivers", response_model=ContractOut, status_code=status.HTTP_201_CREATED)
+def waive_balance(contract_id: int, payload: WaiveIn, db: DbSession):
+    """Writes off what is still left on one billing line, with a reason. The whole balance is waived (never part of it).
+    A month can only be waived once it has fully built up (it is over, or the contract is concluded)."""
+    deployment.auto_deploy_due(db)
+    contract = _load(db, contract_id)
+    if contract is None:
+        raise not_found("Contract")
+    if contract.status not in ("Deployed", "Concluded"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "A balance can only be waived on a deployed or concluded contract")
+    line = next((l for l in _out(contract).billing_lines if l.key == payload.line), None)
+    if line is None:
+        raise HTTPException(422, f"There is nothing billed under '{payload.line}'.")
+    if line.balance <= 0.005:
+        raise HTTPException(status.HTTP_409_CONFLICT, "There is no balance left on this line to waive")
+    if line.accrued < line.amount - 0.005:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This month is still running: its balance can be waived once the month has fully built up")
+    db.add(Waiver(contract_id=contract.id, line=line.key, amount=line.balance, reason=payload.reason, waived_on=deployment.today()))
+    db.commit()
+    return _out(_load(db, contract_id))
+
+
+@router.post("/{contract_id}/waivers/{waiver_id}/void", response_model=ContractOut)
+def void_waiver(contract_id: int, waiver_id: int, payload: VoidPaymentIn, db: DbSession):
+    """A mistaken waiver is voided with a reason, not deleted: it stops counting but stays on record."""
+    contract = _load(db, contract_id)
+    if contract is None:
+        raise not_found("Contract")
+    if contract.status == "Closed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "This contract is closed, so its waivers can no longer be changed")
+    waiver = next((w for w in contract.waivers if w.id == waiver_id), None)
+    if waiver is None:
+        raise not_found("Waiver")
+    if waiver.voided_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This waiver has already been voided")
+    waiver.voided_at = datetime.now()
+    waiver.void_reason = payload.reason
+    db.commit()
+    return _out(_load(db, contract_id))
+
+
 @router.delete("/{contract_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_contract(contract_id: int, db: DbSession):
     contract = _load(db, contract_id)
     if contract is None:
         raise not_found("Contract")
+    if contract.status != "Estimated":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Only a contract that has not been dispatched can be deleted: its materials have left the yard. Conclude it to bring them back, and keep it as a record.",
+        )
     if contract.payments:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
