@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, User, LogOut } from "lucide-react";
+import { CURRENT_USER, initials } from "@/lib/company";
 
 export default function UserMenu() {
   const [open, setOpen] = useState(false);
@@ -32,11 +33,12 @@ export default function UserMenu() {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="https://i.pravatar.cc/100?img=11" alt="" className="user-avatar" />
+        <span className="user-avatar" aria-hidden="true">
+          {initials(CURRENT_USER.name)}
+        </span>
         <span className="user-info">
-          <span className="user-name">Ethan Carter</span>
-          <span className="user-role">Owner</span>
+          <span className="user-name">{CURRENT_USER.name}</span>
+          <span className="user-role">{CURRENT_USER.role}</span>
         </span>
         <ChevronDown size={16} strokeWidth={1.75} className="user-chevron" />
       </button>
