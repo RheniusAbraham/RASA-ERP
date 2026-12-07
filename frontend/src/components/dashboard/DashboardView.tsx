@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowUpRight, CalendarClock, FileSignature, IndianRupee,
 import { useData } from "@/lib/store";
 import { api } from "@/lib/api";
 import { availableInYard } from "@/lib/stock";
+import { CURRENT_USER } from "@/lib/company";
 import { daysUntil, formatDate } from "@/lib/dates";
 import type { Contract } from "@/components/contracts/AddContractDialog";
 
@@ -156,7 +157,7 @@ export default function DashboardView() {
   return (
     <div className="dash">
       <Card i={1} className="dash-hello">
-        <h2>{greeting()}, Rhenius</h2>
+        <h2>{greeting()}, {CURRENT_USER.name}</h2>
         <p>{new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
       </Card>
 
